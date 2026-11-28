@@ -30,6 +30,10 @@ A **Source** whose content is a browsable hierarchy of folders and files.
 **Log Source**:
 A **Source** whose content is a hierarchy of groups ending in **Log Streams**; a **Log Stream** may have children of its own too (a CloudWatch log group). What the groups are depends on its **Source Type**.
 
+**Message Source**:
+A **Source** whose content is a broker's queues and topics, whose **Messages** can be **Peeked** or watched as they arrive.
+_Avoid_: broker source, queue source
+
 **Log Stream**:
 The log output of one thing that logs (a container, a systemd unit, a CloudWatch log stream), or the **Events** of a Kubernetes namespace, **Workload** or pod, viewable as a snapshot or live-followed.
 
@@ -59,11 +63,32 @@ The group in a Docker Logs **Source**'s tree holding the containers not started 
 **Container Status**:
 The health of a Docker container as shown in the tree: running, exited (with its exit code, or OOMKilled), restarting, paused, dead, unhealthy (its healthcheck failing) or starting (its healthcheck yet to pass), and created or removing on the way in or out, plus its restart count when greater than zero. The Docker counterpart of **Pod Status**.
 
+### Messaging
+
+**Message**:
+One message on a broker: its payload together with its headers and properties (its ID, correlation ID, priority, expiry, user properties…). Not a line: a **Message**'s payload may span many lines, or be binary.
+_Avoid_: event, record, entry (a log has **Log Entries**)
+
+**Queue**:
+A place on a broker where **Messages** wait, in order, until something takes them; its depth is how many are waiting. A broker's own system queues aren't shown.
+
+**Dead-letter Queue**:
+A **Queue** a broker moves **Messages** to when they can't be delivered or have failed too often. Shown among the other **Queues**, marked as one.
+_Avoid_: DLQ (in the UI), poison queue, backout queue
+
+**Topic Subscription**:
+A topic, or a pattern of topics with wildcards, whose **Messages** a **Message Source** can **Follow**. Saved on the **Source** to show in its tree, or made for one time only. Only **Messages** published while it is **Followed** are seen: a topic keeps no history to **Peek**.
+_Avoid_: topic (a single topic is one kind of **Topic Subscription**), filter, watch
+
+**Peek**:
+Reading the **Messages** waiting on a queue without taking them: none is consumed, acknowledged, removed, moved or put back, and nothing Polyscope made is left on the broker once it disconnects. A broker that can only read a **Message** by taking it can't be **Peeked**, and so isn't a **Message Source** type.
+_Avoid_: browse (browsing is moving through a **Source**'s tree), get, receive, consume
+
 ### Viewing
 
 **Follow**:
-Continuously appending new content to an open view as it is produced (live **Log Streams**, or growing files on Local, Kubernetes Files and SSH Files **Sources**). Not applicable to S3 or Azure Blob objects.
-_Avoid_: tail, watch, stream (as a verb)
+Continuously appending new content to an open view as it is produced (live **Log Streams**, growing files on Local, Kubernetes Files and SSH Files **Sources**, or the **Messages** published to a **Topic Subscription**). Not applicable to S3 or Azure Blob objects, nor to **Queues**, whose **Messages** are Peeked as they stand.
+_Avoid_: tail, watch, subscribe, stream (as a verb)
 
 **Since**:
 How far back a log view's lines go: only those logged since a time, a while ago or a date and time typed in, still capped by **Last N lines**. Offered only by a **Log Source** type that can read from a time; not remembered per **Source**, as **Last N lines** is: each new tab starts at any time.
@@ -88,7 +113,7 @@ A file above the size threshold (default 50 MB), opened in the **Large File View
 A read-only, end-first, paged viewer for **Large Files**, with backend-side search and minimal highlighting.
 
 **Pane**:
-One of the areas the desktop app's viewer is split into, each with its own tabs and preview tab. A file or **Log Stream** is open in at most one tab across both **Panes**; a **Pane** closes when its last tab leaves it. The **Pane** last focused is the active one: what's opened from the tree opens there, and the status bar describes its active tab.
+One of the areas the desktop app's viewer is split into, each with its own tabs and preview tab. A file, **Log Stream** or **Message** on a **Queue** is open in at most one tab across both **Panes** (a **Message** caught by a **Followed** **Topic Subscription** opens a new tab each time); a **Pane** closes when its last tab leaves it. The **Pane** last focused is the active one: what's opened from the tree opens there, and the status bar describes its active tab.
 _Avoid_: split, editor group, group (a **Log Source**'s tree has groups)
 
 **Layout**:
@@ -112,7 +137,9 @@ _Avoid_: plugin
 
 - A **Source** is an instance of exactly one **Source Type**
 - A **Source** has zero or one **Environment**; an **Environment** is shared by many **Sources**
-- Every **Source Type** is either a **File Source** type or a **Log Source** type
+- Every **Source Type** is a **File Source** type, a **Log Source** type or a **Message Source** type
+- A Solace **Message Source** covers one Message VPN; an IBM MQ **Message Source** covers one queue manager
+- A **Queue**'s **Messages** are shown oldest first, the first few at a time, as they stood when Peeked; a **Followed** **Topic Subscription**'s newest last, the latest few kept. Each **Message** opens in a tab of its own
 - A Kubernetes Files **Source** targets exactly one **Workload** and one path; it shows each of that **Workload**'s pods as a separate folder (per-pod volumes differ) only when there are several, with a container level only when the pod has several containers
 - A Kubernetes Logs **Source** covers every **Workload** in its namespace
 - In both Kubernetes **Source Types**, a Job, pod or container level with exactly one child folds into its parent: a **Workload** with one pod of one container opens its **Log Stream** directly. The folded level's details (e.g. **Pod Status**) move to the row that stands in for it; in Kubernetes Files a folded pod's details go only in its **Source**'s tooltip
