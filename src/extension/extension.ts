@@ -52,6 +52,14 @@ async function turnOwnViewerOn() {
 }
 
 export async function activate(context: ExtensionContext): Promise<TestApi | undefined> {
+  // PROTOTYPE (#134): loads a user-supplied solclientjs in the extension host, from the built bundle.
+  const prototypeSolclient = process.env['POLYSCOPE_PROTOTYPE_SOLCLIENT']
+  if (prototypeSolclient && process.env['POLYSCOPE_PROTOTYPE_OUT']) {
+    const { probeSolclient, probeRefusals } = await import('../main/core/prototype-solclient')
+    const probe = await probeSolclient(prototypeSolclient, 'vscode extension host')
+    const refusals = probeRefusals((process.env['POLYSCOPE_PROTOTYPE_BAD'] ?? '').split(':').filter(Boolean))
+    await (await import('node:fs/promises')).writeFile(process.env['POLYSCOPE_PROTOTYPE_OUT'], JSON.stringify({ probe, refusals }))
+  }
   // An Extension Copy keeps its own Sources and settings, apart from the desktop app's.
   const dataDir = context.globalStorageUri.fsPath
   await mkdir(dataDir, { recursive: true })

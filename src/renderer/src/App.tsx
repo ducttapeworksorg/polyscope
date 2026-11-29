@@ -13,6 +13,7 @@ import { useTabs } from './components/use-tabs'
 import { useSaveCopies } from './components/use-save-copies'
 import { useAppVersion, useUpdateStatus } from './components/use-update-status'
 import { environmentOf } from './environments'
+import { usePrototypeMessages } from './prototype/use-prototype'
 import { t } from './i18n'
 import {
   activatePane,
@@ -49,6 +50,7 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth()
   const sidebarRef = useRef<HTMLElement>(null)
   const panesRef = useRef<HTMLDivElement>(null)
+  const prototype = usePrototypeMessages(setWorkspace, sources)
 
   // Ctrl+, opens the Settings; Ctrl+0 takes the keyboard to the sidebar, and Ctrl+N to what the Nth Pane's tab shows.
   useEffect(() => {
@@ -108,7 +110,7 @@ export function App() {
   const renderPane = (pane: Pane, index: number) => {
     const active = index === workspace.activePane
     const paneTab = activeTabIn(pane)
-    const connection: ConnectionState = (paneTab && connections.get(paneTab.source.id)) || { state: 'disconnected' }
+    const connection: ConnectionState = (paneTab && (paneTab.source.id.startsWith('proto-') ? { state: 'connected' } : connections.get(paneTab.source.id))) || { state: 'disconnected' }
     const panelId = `viewer-panel-${pane.id}`
     const focus = () => setWorkspace((ws) => activatePane(ws, indexOfPane(ws, pane.id)))
     const share = workspace.layout.kind === 'single' ? 1 : index === 0 ? workspace.layout.ratio : 1 - workspace.layout.ratio
@@ -153,6 +155,7 @@ export function App() {
           panelId={panelId}
           onSaveCopy={(tab) => void saveCopy(tab.source, tab.file.path, tab.file.name)}
           onSaveLogCopy={(tab, lines) => void saveLogCopy(tab, lines)}
+          prototype={prototype}
         >
           <div className="viewer__empty">
             <ApertureMark />

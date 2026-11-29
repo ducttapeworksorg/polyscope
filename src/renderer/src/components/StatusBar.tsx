@@ -93,7 +93,16 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
       </span>
       {/* Where the file really is, like user@host:/var/log/app.log for an SSH Files Source. */}
       <span className="statusbar__item statusbar__item--path">{fullPath(source, file.path)}</span>
-      {isLog(file) ? (
+      {file.view === 'messageList' || file.view === 'message' ? (
+        // PROTOTYPE (#134): what the status bar might say of a Message list or a Message tab.
+        <>
+          <span className="statusbar__item statusbar__item--end">
+            {file.view === 'message' ? `Queue ${file.queue} · Message …${file.message.id.slice(-16)}` : `Queue ${file.name} · depth ${formatCount(file.depth)}`}
+          </span>
+          {file.view === 'message' && <span className="statusbar__item">{formatSize(file.message.size)}</span>}
+          {file.view === 'message' && <span className="statusbar__item">{file.message.text === null ? 'Hex' : file.message.contentType}</span>}
+        </>
+      ) : isLog(file) ? (
         <>
           <span className="statusbar__item statusbar__item--end">{file.view === 'log' && (logLineCount === undefined ? lineCount(file.content) : lineCountLabel(logLineCount))}</span>
           <span className="statusbar__item">{languageName('log')}</span>
@@ -205,7 +214,7 @@ function VersionItem({ version }: { version: string | null }) {
 
 /** What the encoding item says: the encoding text was decoded with, or how undecoded bytes are shown. */
 function statusEncoding({ file }: OpenTab) {
-  if (isLog(file)) return ''
+  if (isLog(file) || file.view === 'messageList' || file.view === 'message') return ''
   if (file.view === 'editor' || file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
   // A large file's dump stops short of its end, and says so; a Large compressed file's length isn't known, so it may.

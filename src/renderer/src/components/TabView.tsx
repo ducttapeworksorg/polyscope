@@ -10,6 +10,8 @@ import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
 import type { TabsModel } from './use-tabs'
 import { Viewer, type ShownLines } from './Viewer'
+import { MessageListView, MessageTabView } from '../prototype/MessageViews'
+import type { FakeMessage } from '../prototype/messages'
 
 interface Props {
   /** From useTabs. */
@@ -37,13 +39,15 @@ interface Props {
   onSaveLogCopy?(tab: OpenTab, lines: string[]): void
   /** Shown in the viewer when no tab is active. */
   children?: ReactNode
+  /** PROTOTYPE (#134): what a Message list's rows and buttons do. */
+  prototype?: { openMessage(tab: OpenTab, message: FakeMessage, pinned: boolean): void; loadMore(tab: OpenTab): void; refresh(tab: OpenTab): void }
 }
 
 /**
  * What a Pane's active tab shows: any error opening it, banners for a Disconnected Source, a pod or Log Stream that's gone or
  * a slowed Follow, its toolbar, and the viewer.
  */
-export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, children }: Props) {
+export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, children, prototype }: Props) {
   const openError = paneActive && model.openError
   const shownLines = useRef<ShownLines | null>(null)
   // How many Log Entries of each Log Level each tab's log has, as its viewer last said.
@@ -149,6 +153,16 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           onLevelCounts={noteLevelCounts}
           paneActive={paneActive}
         />
+        {activeTab?.file.view === 'messageList' && prototype && (
+          <MessageListView
+            key={activeTab.key}
+            content={activeTab.file}
+            onOpen={(message, pinned) => prototype.openMessage(activeTab, message, pinned)}
+            onLoadMore={() => prototype.loadMore(activeTab)}
+            onRefresh={() => prototype.refresh(activeTab)}
+          />
+        )}
+        {activeTab?.file.view === 'message' && <MessageTabView key={activeTab.key} content={activeTab.file} />}
         {!activeTab && children}
       </div>
     </>

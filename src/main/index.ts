@@ -98,6 +98,15 @@ function createWindow(theme: Theme, log: AppLog): void {
 }
 
 void app.whenReady().then(async () => {
+  // PROTOTYPE (#134): loads a user-supplied solclientjs in the main process, from the built bundle, then quits.
+  const prototypeSolclient = process.env['POLYSCOPE_PROTOTYPE_SOLCLIENT']
+  if (prototypeSolclient) {
+    const { probeSolclient, probeRefusals } = await import('./core/prototype-solclient')
+    console.log('PROBE', JSON.stringify(await probeSolclient(prototypeSolclient, 'electron main')))
+    console.log('REFUSALS', JSON.stringify(probeRefusals((process.env['POLYSCOPE_PROTOTYPE_BAD'] ?? '').split(':').filter(Boolean))))
+    app.exit(0)
+    return
+  }
   const log = startAppLog()
   await loginShellPathLoaded
   const dataDir = app.getPath('userData')

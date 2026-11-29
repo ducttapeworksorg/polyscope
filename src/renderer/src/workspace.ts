@@ -19,6 +19,7 @@ import { followableSourceTypes, kubernetesEventsCapabilities, kubernetesEventsOf
 import { t } from './i18n'
 import type { LogLevel } from './log-level'
 import type { SinceChoice } from './since'
+import type { MessageContent, MessageListContent } from './prototype/messages'
 
 /**
  * A Log Stream or file whose whole log was asked for but is larger than the Large File threshold: nothing
@@ -55,7 +56,7 @@ export interface LogFailed {
 }
 
 /** What a tab shows: a file, or a Log Stream or a file's last lines in a log view (followed or not). */
-export type TabContent = OpenedFile | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
+export type TabContent = OpenedFile | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed | MessageListContent | MessageContent
 
 /** Whether a tab's content is shown in a log view. */
 export const isLog = (content: TabContent): content is LogSnapshot | FileLog | LogTooLarge | LogFailed =>

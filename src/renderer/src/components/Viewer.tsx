@@ -47,6 +47,7 @@ export type ShownLines = (key: string) => string[] | null
  * that couldn't be read, a Large File.
  */
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
+  if (file.view === 'messageList' || file.view === 'message') return null
   if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large') return null
   if (file.view === 'log') return { text: joinLines(earlierShown(loadedEarlier?.content ?? '', file.timestamps, utc ?? false), shownContent(file, utc ?? false)), language: 'log' }
   return { text: file.content, language: file.view === 'hex' ? 'plaintext' : (language ?? file.language) }
