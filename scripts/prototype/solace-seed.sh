@@ -8,9 +8,17 @@ c PATCH "$vpn" '{"authenticationBasicType":"internal"}'
 c PATCH "$vpn/clientUsernames/default" '{"enabled":false}'
 c POST "$vpn/clientUsernames" '{"clientUsername":"reader","password":"reader-pass","enabled":true}'
 c POST "$vpn/clientUsernames" '{"clientUsername":"app","password":"app-pass","enabled":true}'
-# A read-only management user for the VPN: what a support engineer might be given.
-c POST /usernames '{"userName":"vpn-ro","password":"vpn-ro-pass","globalAccessLevel":"none"}' 
-curl -s -u admin:admin -X POST -H 'content-type: application/json' "$semp/usernames/vpn-ro/msgVpnAccessLevelExceptions" -d '{"msgVpnName":"default","accessLevel":"read-only"}' > /dev/null
+# A read-only management user for the VPN: what a support engineer might be given. SEMP v2 can't create one on the
+# software broker (POST /usernames: 400 "No paths found"), so it's made through the CLI.
+${ENGINE:-docker} exec -i proto-solace sh -c 'cat > /usr/sw/jail/cliscripts/ro.cli' <<'CLI'
+enable
+configure
+create username vpn-ro password vpn-ro-pass
+global-access-level none
+message-vpn
+default-access-level read-only
+CLI
+${ENGINE:-docker} exec proto-solace /usr/sw/loads/currentload/bin/cli -A -s ro.cli > /dev/null
 q() { c POST "$vpn/queues" "$1"; }
 # Owned by app; others (reader) may only browse: read-only.
 q '{"queueName":"orders.dmq","accessType":"exclusive","owner":"app","permission":"read-only","ingressEnabled":true,"egressEnabled":true}'

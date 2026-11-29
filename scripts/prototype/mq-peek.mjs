@@ -20,7 +20,7 @@ for (const user of ['ro', 'app']) {
   console.log(user, 'v3 mqsc display qmgr deadq:', short(d), JSON.stringify(d.json?.commandResponse?.[0]?.parameters ?? ''))
   const qs = await mqsc(user, 'display', 'qstatus', 'ORDERS.*', ['curdepth'])
   console.log(user, 'v3 mqsc display qstatus:', short(qs), qs.json?.commandResponse?.map((c) => `${c.parameters.queue}=${c.parameters.curdepth}`).join(' ') ?? '')
-  const alt = await mqsc(user, 'alter', 'qlocal', 'ORDERS.BACKOUT', ['descr'].length ? undefined : undefined)
+  const alt = await call(user, 'POST', '/v3/admin/action/qmgr/QM1/mqsc', { type: 'runCommandJSON', command: 'alter', qualifier: 'qlocal', name: 'ORDERS.BACKOUT', parameters: { descr: 'written by the prototype' } })
   console.log(user, 'v3 mqsc ALTER (must be refused):', short(alt))
   const ml = await call(user, 'GET', '/v3/messaging/qmgr/QM1/queue/ORDERS.IN/messagelist')
   console.log(user, 'v3 messagelist ORDERS.IN:', short(ml))
@@ -32,18 +32,14 @@ const before = await depth()
 console.log('BEFORE qstatus', JSON.stringify(before))
 const list = await call('app', 'GET', '/v3/messaging/qmgr/QM1/queue/ORDERS.IN/messagelist')
 console.log('messagelist', list.status, JSON.stringify(list.json, null, 1).slice(0, 1800))
-const backouts = []
 for (const m of list.json?.messages ?? []) {
   const one = await call('app', 'GET', `/v3/messaging/qmgr/QM1/queue/ORDERS.IN/message?messageId=${m.messageId}`)
-  backouts.push(one.headers['ibm-mq-md-backoutcount'] ?? one.headers['ibm-mq-md-backoutCount'])
   console.log(`browse ${m.messageId} (${m.format ?? m.type ?? ''}) ->`, one.status, JSON.stringify(one.headers), JSON.stringify(one.text.slice(0, 200)))
 }
-// Browse again: the backout counts must still be what they were.
-const again = []
-for (const m of list.json?.messages ?? []) again.push((await call('app', 'GET', `/v3/messaging/qmgr/QM1/queue/ORDERS.IN/message?messageId=${m.messageId}`)).headers['ibm-mq-md-backoutcount'])
+// Browse each again: mqweb returns no backout count, so mq-evidence.sh reads it with dmpmqmsg -i around this script.
+for (const m of list.json?.messages ?? []) await call('app', 'GET', `/v3/messaging/qmgr/QM1/queue/ORDERS.IN/message?messageId=${m.messageId}`)
 const after = await depth()
 console.log('AFTER  qstatus', JSON.stringify(after))
-console.log('backout counts first browse', backouts.join(','), ' second browse', again.join(','))
 console.log('depth unchanged:', before.curdepth === after.curdepth, ' lget unchanged:', before.lgetdate === after.lgetdate && before.lgettime === after.lgettime)
 
 console.log('\n== Dead-letter Queue (MQDEAD)')

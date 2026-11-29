@@ -22,7 +22,7 @@ function put(queue, body, { binary = false, props = {}, correlationId, topic } =
   total.push(queue ?? topic)
 }
 for (let n = 0; n < 5; n++) put('orders.in', JSON.stringify({ orderId: `ORD-${1000 + n}`, qty: n + 1 }), { props: { tenant: 'eu-shop' }, correlationId: `corr-${n}` })
-put('orders.in', new Uint8Array([0, 1, 2, 3, 0xff, 0xfe, 0x10, 0x20]).buffer.constructor === ArrayBuffer ? '\u0000\u0001\u0002\u0003ÿþ' : '', { binary: true })
+put('orders.in', '\u0000\u0001\u0002\u0003\u00ff\u00fe', { binary: true }) // a binary attachment of these 6 bytes
 put(null, '<order id="ORD-2000"/>', { topic: 'shop/orders/eu/new' }) // reaches orders.in through its subscription
 for (let n = 0; n < 3; n++) put('payments.in', JSON.stringify({ payment: n }))
 put('#DEAD_MSG_QUEUE', 'dead one')

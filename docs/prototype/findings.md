@@ -141,3 +141,12 @@ I edited #125 (story 24), #126, #127, #128, #129, #130 and #132 where an answer 
 4. **Solace without `solclientjs`.** SEMP's `/msgs` gives each Message's ID, spool time, size and redelivery count without its payload. Should a Source with SEMP but no `solclientjs` show that metadata-only list, instead of only "install solclientjs"? ADR 0013 rejected metadata as the whole answer, not as a fallback.
 5. Should **Pretty-print** remember its last state, for the session or per Source, while still starting raw?
 6. Should Polyscope set its own Solace **client name** (for example `polyscope/<random>`)? The default shows broker admins the Node and kernel versions.
+
+### Corrections after review
+
+- **Evidence is now all scripted.** `mq-evidence.sh` seeds MQ and runs `mq-peek.mjs` between two `dmpmqmsg -i` reads of every Message's backout count, and of depth and LGETDATE/LGETTIME. The earlier version of `mq-peek.mjs` read a backout header mqweb never sends, so its own output wasn't the evidence; the `dmpmqmsg` reads were. `semp-probe.sh` makes question 4's SEMP calls. `solclient-refusals.sh` makes the wrong folders the identity check refused. `solace-seed.sh` now records the CLI step for `vpn-ro`.
+- **The 7 → 9 count on `orders.in`.** `solace-follow.mjs` publishes two Messages under `shop/orders/…`, which `orders.in` subscribes to. Both were spooled there, the direct one promoted. So the peeks in both hosts that ran after it saw 9. Counts were compared before and after each probe, never across scripts.
+- **The `alter` refusal** was rechecked with a real write (`parameters: {descr: …}`): 403 MQWB0113E for `ro`, and DESCR unchanged.
+- **Pretty-print and numbers.** The `34.989999999999995` in the screenshot came from the fake data itself, not from a JSON round trip. The real risk is large integers: `JSON.parse` turns `12345678901234567891` into `12345678901234567000`. #130's note was corrected.
+- **What the UI verdict rests on.** The properties panel was judged with fake MQ properties that mqweb can't supply: put time, put application, backout count, CCSID and format. A real MQ panel has about half the rows. The list's "showing the oldest 100" wording also predates finding 2c (delivery order).
+- **The MQDEAD finding** rests on one hand-built MQDLH Message (`mq-messages.py`), not on one the queue manager dead-lettered itself. Its format is the same `MQDEAD`, which is what mqweb refuses.
