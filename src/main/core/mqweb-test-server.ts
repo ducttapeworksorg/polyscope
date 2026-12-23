@@ -1,17 +1,33 @@
 // Test support: a stand-in for IBM MQ's mqweb server, in the test process, over plain HTTP: just enough of its
-// administrative REST API to list a queue manager's queues and tell which is its Dead-letter Queue, answering as MQ
-// 9.4.2's does (its replies were copied from one). It records every request, so tests can check nothing but reads is ever
+// administrative REST API to list a queue manager's queues and tell which is its Dead-letter Queue, and of its messaging
+// REST API to browse their messages, answering as MQ 9.4.2's does (its replies were copied from one). It records every request, so tests can check nothing but reads is ever
 // asked for. It runs anywhere, with no broker; CI also runs the tests against a real one (see tests/mq/broker.sh).
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
+/** A message on a queue: text, unless its format says otherwise. */
+export interface TestMqMessage {
+  payload: string
+  /** Made up unless given. */
+  id?: string
+  /** `MQSTR`, text, unless given; mqweb can read no other. */
+  format?: string
+  correlationId?: string
+  /** How many times it has been backed out, which mqweb never tells; 0 unless given. */
+  backouts?: number
+}
+
 export interface TestMqQueue {
   name: string
   /** `local` unless given. */
   type?: 'local' | 'alias' | 'remote' | 'model'
-  /** How many messages are waiting on a local queue; 0 unless given. */
+  /** How many messages are waiting on a local queue, when that's all a test needs of them; as many as `messages` unless given. */
   depth?: number
+  /** The messages waiting on a local queue, in delivery order; none unless given. */
+  messages?: TestMqMessage[]
+  /** GET(DISABLED): it lets nothing read its messages, which mqweb doesn't say when browsing it. */
+  inhibitGet?: boolean
   /** What an alias queue stands for. */
   target?: string
   /** What kind of thing that is; `queue` unless given. */
@@ -34,6 +50,8 @@ export interface TestMqwebOptions {
   deadLetterQueue?: string
   /** Whether it asks for a username and password (`mquser`, `passw0rd`), rather than leaving signing in to a TLS front; it does unless told. */
   basicAuth?: boolean
+  /** The version of MQ it comes with; `9.4.2.0` unless given. Before 9.1.3 it can't browse, and before 9.1.5 its API has no version 2. */
+  version?: string
 }
 
 export interface TestMqweb {
@@ -48,6 +66,10 @@ export interface TestMqweb {
   failing?: TestMqFailure
   /** While set, every signed-in MQSC command fails with it. */
   failingMqsc?: TestMqFailure
+  /** While set, every signed-in request to browse messages fails with it. */
+  failingMessaging?: TestMqFailure
+  /** While set, asking which version it is fails with it. */
+  failingVersion?: TestMqFailure
   /** Every request, in order. */
   requests: { method: string; path: string; body: string }[]
   close(): Promise<void>
@@ -57,7 +79,7 @@ export interface TestMqweb {
 export const isMqRead = ({ method, body }: TestMqweb['requests'][number]) =>
   method === 'GET' || (method === 'POST' && (JSON.parse(body) as { type?: string; command?: string }).type === 'runCommandJSON' && (JSON.parse(body) as { command?: string }).command === 'display')
 
-export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLetterQueue = '', basicAuth = true }: TestMqwebOptions = {}): Promise<TestMqweb> {
+export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLetterQueue = '', basicAuth = true, version = '9.4.2.0' }: TestMqwebOptions = {}): Promise<TestMqweb> {
   const user = 'mquser'
   const password = 'passw0rd'
   const requests: TestMqweb['requests'] = []
@@ -70,12 +92,49 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
     send(response, status, { error: [{ msgId, action: 'Resubmit the request.', completionCode: 0, reasonCode, type: 'rest', message: `${msgId}: ${message}`, explanation: 'It failed.' }] })
   }
 
-  const queueJson = ({ name, type = 'local', depth = 0, target = '', targetType = 'queue' }: TestMqQueue, asked: URLSearchParams) => ({
+  const queueJson = ({ name, type = 'local', messages = [], depth = messages.length, target = '', targetType = 'queue', inhibitGet = false }: TestMqQueue, asked: URLSearchParams) => ({
     name,
     type,
     ...(type === 'local' && asked.get('status') === 'status.currentDepth' && { status: { currentDepth: depth } }),
-    ...(type === 'alias' && { alias: { targetName: target, ...(asked.get('attributes')?.includes('alias.targetType') && { targetType }) } })
+    ...(type === 'alias' && { alias: { targetName: target, ...(asked.get('attributes')?.includes('alias.targetType') && { targetType }) } }),
+    ...(asked.get('attributes')?.includes('general.inhibitGet') && { general: { inhibitGet } })
   })
+
+  const noInterface: TestMqFailure = { status: 404, msgId: 'MQWB0116E', message: 'The URI cannot be invoked as it does not correspond to an existing REST interface.' }
+  const noQueue = (name: string): TestMqFailure => ({ status: 404, msgId: 'MQWB0037E', message: `Cannot find the queue '${name}'.`, reasonCode: 2085 })
+  const isBefore = (minor: number, fix: number) => {
+    const [major = 0, itsMinor = 0, itsFix = 0] = version.split('.').map(Number)
+    return major < 9 || (major === 9 && (itsMinor < minor || (itsMinor === minor && itsFix < fix)))
+  }
+
+  /** Answers a request of the messaging REST API: a list of a queue's messages, or one browsed by its ID. */
+  const browse = (response: ServerResponse, api: string, name: string, what: string, asked: URLSearchParams) => {
+    if (isBefore(1, 3) || (api !== 'v1' && isBefore(1, 5))) return fail(response, noInterface)
+    if (server.failingMessaging) return fail(response, server.failingMessaging)
+    const asNamed = server.queues.find((queue) => queue.name === name)
+    if (!asNamed) return fail(response, noQueue(name))
+    const queue = asNamed.type === 'alias' && asNamed.targetType !== 'topic' ? server.queues.find((other) => other.name === asNamed.target) : asNamed
+    if (!queue || (queue.type ?? 'local') !== 'local') return fail(response, { status: 400, msgId: 'MQWB0312E', message: `The queue type '${name}' is unsupported for this type of request.`, reasonCode: 2045 })
+    const waiting = asNamed.inhibitGet || queue.inhibitGet ? [] : (queue.messages ?? [])
+    if (what === 'messagelist') {
+      const limit = Number(asked.get('limit') ?? 10)
+      const listed = waiting.slice(0, limit).map((message) => ({ format: message.format ?? 'MQSTR', messageId: idOf(message), ...(message.correlationId && { correlationId: message.correlationId }) }))
+      return send(response, 200, { messages: listed })
+    }
+    const message = waiting.find((message) => idOf(message) === asked.get('messageId'))
+    if (!message) return response.writeHead(204, { 'content-type': 'text/plain; charset=utf-8' }).end()
+    if ((message.format ?? 'MQSTR') !== 'MQSTR') return fail(response, { status: 501, msgId: 'MQWB0309E', message: 'The received or browsed message type is unsupported by the mqweb server.' })
+    const payload = Buffer.from(message.payload)
+    response.writeHead(200, { 'content-type': 'text/plain;charset=utf-8', 'content-length': payload.length, 'ibm-mq-md-messageid': idOf(message) }).end(payload)
+  }
+
+  // Every ID a queue manager makes starts with the same 16 bytes.
+  const ids = new Map<TestMqMessage, string>()
+  const idOf = (message: TestMqMessage) => {
+    const id = message.id ?? ids.get(message) ?? `414d5120514d31202020202020202020${(ids.size + 1).toString(16).padStart(16, '0')}`
+    ids.set(message, id)
+    return id
+  }
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     const chunks: Buffer[] = []
@@ -91,10 +150,13 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
         return fail(response, { status: 401, msgId: 'MQWB0105E', message: 'HTTP basic authentication failed.' })
       }
     }
-    const [, askedOf, what] = /^\/ibmmq\/rest\/v1\/admin\/(?:action\/)?qmgr\/([^/]+)\/(queue|mqsc)$/.exec(pathname) ?? []
-    if (!askedOf || (what === 'mqsc') !== pathname.includes('/action/')) {
-      return fail(response, { status: 404, msgId: 'MQWB0116E', message: 'The URI cannot be invoked as it does not correspond to an existing REST interface.' })
+    const [, api, itsQmgr, browsed, browsing] = /^\/ibmmq\/rest\/(v[12])\/messaging\/qmgr\/([^/]+)\/queue\/([^/]+)\/(messagelist|message)$/.exec(pathname) ?? []
+    if (api && browsed && browsing && itsQmgr === queueManager && method === 'GET') return browse(response, api, decodeURIComponent(browsed), browsing, searchParams)
+    if (pathname === '/ibmmq/rest/v1/admin/installation') {
+      return server.failingVersion ? fail(response, server.failingVersion) : send(response, 200, { installation: [{ name: 'Installation1', version, platform: 'unix' }] })
     }
+    const [, askedOf, what, one] = /^\/ibmmq\/rest\/v1\/admin\/(?:action\/)?qmgr\/([^/]+)\/(queue|mqsc)(?:\/([^/]+))?$/.exec(pathname) ?? []
+    if (!askedOf || (what === 'mqsc') !== pathname.includes('/action/')) return fail(response, noInterface)
     if (what === 'mqsc' && !('ibm-mq-rest-csrf-token' in request.headers)) return fail(response, { status: 403, msgId: 'MQWB0108E', message: 'No CSRF token.' })
     const failure = what === 'mqsc' ? server.failingMqsc : server.failing
     if (failure) return fail(response, failure)
@@ -105,7 +167,10 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
       const parameters = { qmname: queueManager, deadq: deadLetterQueue }
       return send(response, 200, { commandResponse: [{ completionCode: 0, reasonCode: 0, parameters }], overallReasonCode: 0, overallCompletionCode: 0 })
     }
-    send(response, 200, { queue: server.queues.map((queue) => queueJson(queue, searchParams)) })
+    const named = one === undefined ? undefined : decodeURIComponent(one)
+    const asked = server.queues.filter((queue) => named === undefined || queue.name === named)
+    if (named !== undefined && !asked.length) return fail(response, noQueue(named))
+    send(response, 200, { queue: asked.map((queue) => queueJson(queue, searchParams)) })
   }
 
   const http = createServer((request, response) => void handle(request, response))

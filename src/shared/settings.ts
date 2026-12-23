@@ -16,6 +16,8 @@ export interface Settings {
   cacheSizeCap: number
   /** How many lines a log view fetches and keeps, unless its Source remembers another number. */
   defaultLastNLines: number
+  /** How many Messages Peeking a Queue shows at first, and Load more adds, unless its Source remembers another number. */
+  defaultFirstNMessages: number
   theme: Theme
   /** Whether tree rows show their size and modified time; toggled from the sidebar. */
   showTreeDetails: boolean
@@ -30,7 +32,7 @@ export type NumberSetting = Exclude<keyof Settings, 'theme' | 'showTreeDetails' 
 /** The limits measured in bytes, which have to agree with one another. */
 export const sizeSettings = ['largeFileThreshold', 'openAnywayLimit', 'cacheSizeCap'] as const satisfies NumberSetting[]
 
-export const numberSettings: readonly NumberSetting[] = [...sizeSettings, 'defaultLastNLines']
+export const numberSettings: readonly NumberSetting[] = [...sizeSettings, 'defaultLastNLines', 'defaultFirstNMessages']
 
 export const MB = 1024 * 1024
 
@@ -39,6 +41,7 @@ export const defaultSettings: Readonly<Settings> = {
   openAnywayLimit: 200 * MB,
   cacheSizeCap: 2048 * MB,
   defaultLastNLines: 10_000,
+  defaultFirstNMessages: 100,
   theme: 'dark',
   showTreeDetails: true,
   showMinimap: true,
@@ -57,7 +60,8 @@ export type SettingProblem =
 
 export type SettingProblems = Partial<Record<keyof Settings, SettingProblem>>
 
-const isPositiveWholeNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0
+/** Whether a value is a number of lines, Messages or bytes a setting may hold, or a Source remember in its place. */
+export const isPositiveWholeNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

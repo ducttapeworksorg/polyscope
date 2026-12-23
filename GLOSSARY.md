@@ -139,7 +139,7 @@ _Avoid_: plugin
 - A **Source** has zero or one **Environment**; an **Environment** is shared by many **Sources**
 - Every **Source Type** is a **File Source** type, a **Log Source** type or a **Message Source** type
 - A Solace **Message Source** covers one Message VPN; an IBM MQ **Message Source** covers one queue manager
-- A **Queue**'s **Messages** are shown oldest first, the first few at a time, as they stood when Peeked; a **Followed** **Topic Subscription**'s newest last, the latest few kept. Each **Message** opens in a tab of its own
+- A **Queue**'s **Messages** are shown in delivery order (the order the broker would hand them out, so a higher priority may come before an older one), the first few at a time, as they stood when Peeked; a **Followed** **Topic Subscription**'s newest last, the latest few kept. Each **Message** opens in a tab of its own
 - A Kubernetes Files **Source** targets exactly one **Workload** and one path; it shows each of that **Workload**'s pods as a separate folder (per-pod volumes differ) only when there are several, with a container level only when the pod has several containers
 - A Kubernetes Logs **Source** covers every **Workload** in its namespace
 - In both Kubernetes **Source Types**, a Job, pod or container level with exactly one child folds into its parent: a **Workload** with one pod of one container opens its **Log Stream** directly. The folded level's details (e.g. **Pod Status**) move to the row that stands in for it; in Kubernetes Files a folded pod's details go only in its **Source**'s tooltip

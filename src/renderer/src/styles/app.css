@@ -1037,6 +1037,11 @@ body.is-resizing-rows {
   font-variant-numeric: tabular-nums;
 }
 
+/* Room for "Number of Messages". */
+.log-toolbar__input--messages {
+  width: 12em;
+}
+
 .log-toolbar__input--time {
   width: 13em;
 }
@@ -1960,6 +1965,82 @@ body.is-resizing-rows {
 .viewer__binary {
   gap: 14px;
   font-size: var(--text-md);
+}
+
+/* ---------- Message list ---------- */
+
+.message-list {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  outline: none;
+  background: var(--slate-850);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.message-list:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--glint);
+}
+
+/* As wide as its columns need, so a narrow Pane scrolls them sideways. */
+.message-list > [role='table'] {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Only the rows in view are there, pushed down by as many as come before them. */
+.message-list__rows {
+  box-sizing: border-box;
+}
+
+.message-list__row {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: 0 14px;
+  align-items: center;
+  height: var(--row-height);
+  padding: 0 14px;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.message-list__row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.message-list__row:hover {
+  background: var(--hover-tint);
+}
+
+.message-list__row--head,
+.message-list__row--head:hover {
+  position: sticky;
+  top: 0;
+  background: var(--slate-800);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-dim);
+}
+
+/* Not on the row, whose columns are as many characters wide as the other rows' only in the same font. */
+.message-list__row--head > span {
+  font-family: var(--font-ui);
+}
+
+.message-list__row > .message-list__number {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.message-list__row > .message-list__id {
+  color: var(--log-date);
+}
+
+.message-list__row > .message-list__note {
+  color: var(--text-faint);
+  font-style: italic;
 }
 
 /* ---------- Large File Viewer ---------- */

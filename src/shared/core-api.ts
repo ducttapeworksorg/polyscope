@@ -339,6 +339,9 @@ export type LastNLines = number | 'all'
 /** The choices a log view offers before the user types a number of their own. */
 export const lastNLinesChoices: readonly LastNLines[] = [1_000, 10_000, 50_000, 100_000, 'all']
 
+/** The choices a Message list offers for how many Messages to show at first, before the user types a number of their own. */
+export const firstNMessagesChoices: readonly number[] = [100, 500, 1_000]
+
 interface SourceIdentity {
   id: string
   name: string
@@ -346,6 +349,8 @@ interface SourceIdentity {
   environmentId?: string
   /** The "Last N lines" last picked in a log view of the Source; left out to go by the Settings default. */
   lastNLines?: LastNLines
+  /** The "First N Messages" last picked in a Message list of the Source; left out to go by the Settings default. */
+  firstNMessages?: number
 }
 
 export interface LocalSourceInfo extends SourceIdentity {
@@ -848,10 +853,12 @@ export interface NodeStatus {
 /** A pod's health; see Pod Status in GLOSSARY.md. */
 export type PodStatus = NodeStatus
 
-/** What a Message Source Type offers beyond what every one has; the sidebar shows only what it offers. */
+/** What a Message Source Type offers beyond what every one has; the sidebar and the Message list show only what it offers. */
 export interface MessageCapabilities {
   /** It tells how many Messages are waiting on its Queues. */
   queueDepth: boolean
+  /** Its Messages tell when they were put on their Queue. */
+  messageTime: boolean
 }
 
 /** A node in a Message Source's tree: a group, or a Queue. */
@@ -894,6 +901,66 @@ export function queueNameOf(path: SourcePath): string | undefined {
     // Not something encodeURIComponent wrote.
     return undefined
   }
+}
+
+/** A Message on a Queue, as a Message list shows it. */
+export interface MessageSummary {
+  /** Its ID on the broker, which isn't promised to be unique: an application may set it. */
+  id: string
+  /** What the application says it answers or belongs with; left out when it says nothing. */
+  correlationId?: string
+  /** What the broker calls its payload's format, e.g. MQ's `MQSTR`; left out when it doesn't say. */
+  format?: string
+  /** Milliseconds since the epoch at which it was put on the Queue; only from a Source Type whose Messages tell. */
+  time?: number
+  /** Its size and payload preview; left out when its Source Type tells them only when asked (see peekDetails). */
+  details?: MessageDetails
+}
+
+/** What a Message list shows of a Message's payload, or why it can't. */
+export type MessageDetails =
+  | {
+      state: 'read'
+      /** Its payload's size, in bytes. */
+      size: number
+      /** The start of its payload, on one line, at most messagePreviewLength characters of it. */
+      preview: string
+    }
+  /** Its payload can't be read, as `message` says: an MQ Message that isn't text, through mqweb. */
+  | { state: 'unreadable'; message: string }
+  /** It has left the Queue since the Queue was Peeked. */
+  | { state: 'gone' }
+
+/** The most characters of a Message's payload a preview has. */
+export const messagePreviewLength = 200
+
+/** The most Messages peekDetails tells of at once. */
+export const messageDetailsLimit = 100
+
+/** How to Peek a Queue; see peekQueue. */
+export interface PeekOptions {
+  /** How many Messages to show; the Source's remembered number (or the Settings default) when left out. */
+  firstNMessages?: number
+  /** Goes on from the Messages shown, as they were Peeked: the `cursor` of the last of them. From the first when left out. */
+  cursor?: string
+}
+
+/** Messages waiting on a Queue, as they stood when it was Peeked, in the order the broker would deliver them. */
+export interface PeekedQueue {
+  view: 'messages'
+  /** The Queue's path in its Source's tree. */
+  path: SourcePath
+  /** The Queue's name. */
+  name: string
+  /** How many Messages were asked for; there may be fewer. */
+  firstNMessages: number
+  messages: MessageSummary[]
+  /** Peeks the Messages after these; left out when there were none. */
+  cursor?: string
+  /** Milliseconds since the epoch at which it was Peeked. */
+  peekedAt: number
+  /** Whether its Source Type's Messages tell when they were put, so its Message list shows it. */
+  offersTime: boolean
 }
 
 export type TreeNode = EntryNode | LogNode | MessageNode | ErrorNode | MoreNode | FoldedNode
@@ -1368,6 +1435,16 @@ export type CoreErrorCode =
   | 'QUEUE_LIST_UNAVAILABLE'
   /** An IBM MQ user who signed in, but may not list Queues; the message is mqweb's. */
   | 'MQ_ROLE_REQUIRED'
+  /** An IBM MQ user who may not Peek a Queue, lacking mqweb's role or MQ's authority for it; the message is mqweb's. */
+  | 'PEEK_NOT_PERMITTED'
+  /** An IBM MQ installation from before mqweb could Peek; the message says which version it is. */
+  | 'PEEK_UNSUPPORTED'
+  /** A Queue whose Messages can't be browsed for what it is, like MQ's remote and model queues. */
+  | 'QUEUE_NOT_BROWSABLE'
+  /** A Queue set to let nothing read its Messages, like an MQ queue with GET(DISABLED). */
+  | 'QUEUE_BROWSING_DISABLED'
+  | 'NOT_A_QUEUE'
+  | 'INVALID_MESSAGE_COUNT'
   /** A TLS connection that failed for another reason than the server's certificate, like a server that doesn't speak TLS. */
   | 'TLS_FAILED'
   | 'UNKNOWN'
@@ -1491,6 +1568,19 @@ export interface CoreApi {
   stopFollow(followId: string): Promise<void>
   /** Remembers the "Last N lines" for a Source's log views; null forgets it, going back to the Settings default. */
   rememberLastNLines(sourceId: string, lastNLines: LastNLines | null): Promise<void>
+  /**
+   * Peeks a Queue of a Message Source: its first Messages in the order the broker would deliver them, or those after
+   * `cursor`. None is taken (ADR 0011). Fails with NOT_A_QUEUE for anything else, and with QUEUE_NOT_BROWSABLE or
+   * QUEUE_BROWSING_DISABLED for a Queue whose Messages can't be seen, rather than showing none.
+   */
+  peekQueue(sourceId: string, path: SourcePath, options?: PeekOptions): Promise<PeekedQueue>
+  /**
+   * The size and payload preview of Messages a Peek listed without them, by ID, in the order asked: at most
+   * messageDetailsLimit of them, as each is read on its own.
+   */
+  peekDetails(sourceId: string, path: SourcePath, messageIds: string[]): Promise<MessageDetails[]>
+  /** Remembers the "First N Messages" for a Source's Message lists; null forgets it, going back to the Settings default. */
+  rememberFirstNMessages(sourceId: string, firstNMessages: number | null): Promise<void>
   /** The profiles in the local AWS config and credentials files, by name, `default` first; none if there are no such files. */
   listAwsProfiles(): Promise<string[]>
   /**
@@ -1576,6 +1666,9 @@ export const coreMethods: readonly CoreMethod[] = [
   'resumeFollow',
   'stopFollow',
   'rememberLastNLines',
+  'peekQueue',
+  'peekDetails',
+  'rememberFirstNMessages',
   'listAwsProfiles',
   'awsProfileRegion',
   'listSshHosts',

@@ -133,6 +133,7 @@ Open **Settings** with the gear at the top of the sidebar, or <kbd>Ctrl</kbd>+<k
 | "Open anyway" limit | 200 MB | Large Files up to this size can still be opened in the editor. |
 | Local cache size | 2048 MB | The Large File cache. The least recently used files are removed beyond this. |
 | Default "Last N lines" | 10,000 | How many lines a log fetches and keeps, unless you choose another number. |
+| Default "First N Messages" | 100 | How many Messages opening a Queue shows, and **Load more** adds, unless you choose another number. |
 
 **Settings** is also where you manage Environments, check for updates, and copy diagnostics for a bug report.
 

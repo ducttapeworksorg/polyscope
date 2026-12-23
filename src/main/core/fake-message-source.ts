@@ -1,32 +1,60 @@
-import { queueNameOf, queuePathOf, queuesPath, type MessageCapabilities, type QueueNode } from '@shared/core-api'
+import { queueNameOf, queuePathOf, queuesPath, type MessageCapabilities, type MessageDetails, type QueueNode } from '@shared/core-api'
 import { CoreError } from './core-error'
 import type { MessageSource } from './message-source'
 
-/** What the fake's broker holds: its Queues, by name, with how many Messages are waiting on each. */
-const queues: { name: string; depth: number; deadLetter?: true }[] = [
-  { name: '#SYS/admin', depth: 0 },
-  { name: 'orders.dead', depth: 1, deadLetter: true },
-  { name: 'orders.in', depth: 3 },
-  { name: 'payments/eu', depth: 0 }
-]
+/** A Message on one of the fake's Queues, with how many times it has been delivered. */
+interface FakeMessage {
+  id: string
+  payload: string
+  time: number
+  deliveries: number
+}
+
+const messagesOf = (...payloads: string[]): FakeMessage[] =>
+  payloads.map((payload, i) => ({ id: `id-${payload}`, payload, time: Date.UTC(2026, 11, 1, 9, i), deliveries: 0 }))
 
 const pageSize = 2
 
+export interface FakeMessageSourceOptions {
+  capabilities: MessageCapabilities
+  /** Whether Peeking tells its Messages' details, rather than leaving them to peekDetails. */
+  detailsWithPeek: boolean
+}
+
 /**
- * An in-memory Message Source: the Queues `orders.in`, with three Messages waiting, the Dead-letter Queue `orders.dead`,
- * and `payments/eu`, listed two at a time, and a system queue that isn't.
+ * An in-memory Message Source: the Queues `orders.in`, with three Messages waiting (`first`, `second` and `third`), the
+ * Dead-letter Queue `orders.dead`, and `payments/eu`, empty, listed two at a time, and a system queue that isn't.
+ * `stateOf` tells what its broker says of a Queue's Messages.
  */
-export function createFakeMessageSource({ capabilities }: { capabilities: MessageCapabilities }): MessageSource {
+export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeMessageSourceOptions) {
+  /** What the fake's broker holds: its Queues, by name, with the Messages waiting on each. */
+  const queues: { name: string; messages: FakeMessage[]; deadLetter?: true }[] = [
+    { name: '#SYS/admin', messages: [] },
+    { name: 'orders.dead', messages: messagesOf('failed'), deadLetter: true },
+    { name: 'orders.in', messages: messagesOf('first', 'second', 'third') },
+    { name: 'payments/eu', messages: [] }
+  ]
   const nodes = queues
     .filter(({ name }) => !name.startsWith('#'))
-    .map(({ name, depth, deadLetter }): QueueNode => ({
+    .map(({ name, messages, deadLetter }): QueueNode => ({
       kind: 'queue',
       name,
       path: queuePathOf(name),
-      ...(capabilities.queueDepth && { depth }),
+      ...(capabilities.queueDepth && { depth: messages.length }),
       ...(deadLetter && { deadLetter })
     }))
-  return {
+
+  const messagesOn = (path: string) => {
+    const name = queueNameOf(path)
+    if (name === undefined) throw new CoreError('NOT_A_QUEUE', `Not a Queue: ${path}`)
+    const queue = queues.find((queue) => queue.name === name)
+    if (!queue) throw new CoreError('NOT_FOUND', `No Queue ${name}`)
+    return queue.messages
+  }
+
+  const detailsOf = ({ payload }: FakeMessage): MessageDetails => ({ state: 'read', size: Buffer.byteLength(payload), preview: payload })
+
+  const messageSource: MessageSource = {
     capabilities,
     async listPage(path, cursor) {
       if (!path) return { nodes: [{ kind: 'messageGroup', of: 'queues', name: queuesPath, path: queuesPath }] }
@@ -38,6 +66,32 @@ export function createFakeMessageSource({ capabilities }: { capabilities: Messag
       const name = queueNameOf(path)
       if (nodes.some((node) => node.name === name)) throw new CoreError('NOT_A_FOLDER', `A Queue has nothing under it: ${path}`)
       throw new CoreError('NOT_FOUND', `Nothing at ${path}`)
+    },
+    async peek(path, { count, cursor }) {
+      const waiting = messagesOn(path)
+      const from = Number(cursor ?? 0)
+      const next = from + count
+      const messages = waiting
+        .slice(from, next)
+        .map((message) => ({ id: message.id, ...(capabilities.messageTime && { time: message.time }), ...(detailsWithPeek && { details: detailsOf(message) }) }))
+      return { messages, ...(next < waiting.length && { cursor: String(next) }) }
+    },
+    ...(!detailsWithPeek && {
+      async peekDetails(path, messageIds) {
+        const waiting = messagesOn(path)
+        return messageIds.map((id): MessageDetails => {
+          const message = waiting.find((message) => message.id === id)
+          return message ? detailsOf(message) : { state: 'gone' }
+        })
+      }
+    })
+  }
+  return {
+    ...messageSource,
+    /** What the fake's broker says of a Queue: how many Messages are on it, and how many times each has been delivered. */
+    stateOf(name: string) {
+      const messages = messagesOn(queuePathOf(name))
+      return { depth: messages.length, deliveries: messages.map(({ deliveries }) => deliveries) }
     }
   }
 }

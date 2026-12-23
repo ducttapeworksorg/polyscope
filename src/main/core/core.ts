@@ -55,9 +55,9 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
+import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, messageDetailsLimit, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
-import { defaultSettings, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
+import { defaultSettings, isPositiveWholeNumber, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
 import { awsProfileRegion, listAwsProfiles } from './aws-profiles'
 import type { AwsCredentials } from './aws-sign-in'
@@ -115,10 +115,15 @@ const asCoreError = (error: unknown) =>
   error instanceof CoreError ? error : new CoreError('UNKNOWN', error instanceof Error ? error.message : String(error))
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-const isLastNLines = (value: unknown): value is LastNLines => value === 'all' || (Number.isSafeInteger(value) && (value as number) > 0)
+const isLastNLines = (value: unknown): value is LastNLines => value === 'all' || isPositiveWholeNumber(value)
 
 function checkLastNLines(value: unknown): LastNLines {
   if (!isLastNLines(value)) throw new CoreError('INVALID_LINE_COUNT', `Not a whole number of lines greater than zero, or all: ${String(value)}`)
+  return value
+}
+
+function checkFirstNMessages(value: unknown): number {
+  if (!isPositiveWholeNumber(value)) throw new CoreError('INVALID_MESSAGE_COUNT', `Not a whole number of Messages greater than zero: ${String(value)}`)
   return value
 }
 
@@ -137,9 +142,13 @@ const timestampOf = (line: string) => line.slice(0, line.indexOf(' ') < 0 ? line
 /** A Source without its remembered "Last N lines". */
 const withoutLastNLines = <S extends SavedSource>({ lastNLines: _, ...source }: S) => source as S
 
-/** Fills in settings added since a Source was saved with their defaults, and drops a "Last N lines" that makes no sense. */
+/** A Source without its remembered "First N Messages". */
+const withoutFirstNMessages = <S extends SavedSource>({ firstNMessages: _, ...source }: S) => source as S
+
+/** Fills in settings added since a Source was saved with their defaults, and drops a "Last N lines" or "First N Messages" that makes no sense. */
 function withDefaults(saved: SavedSource): SavedSource {
-  const source = saved.lastNLines === undefined || isLastNLines(saved.lastNLines) ? saved : withoutLastNLines(saved)
+  const withLines = saved.lastNLines === undefined || isLastNLines(saved.lastNLines) ? saved : withoutLastNLines(saved)
+  const source = withLines.firstNMessages === undefined || isPositiveWholeNumber(withLines.firstNMessages) ? withLines : withoutFirstNMessages(withLines)
   switch (source.type) {
     case 'local':
       return { ...source, showHidden: source.showHidden ?? true }
@@ -181,14 +190,14 @@ const unlabelled = <S extends SavedSource>({ environmentId: _, ...source }: S) =
 type Target =
   | Pick<LocalSourceInfo, 'type' | 'rootPath' | 'showHidden'>
   | Pick<SshFilesSourceInfo, 'type' | 'host' | 'user' | 'port' | 'path' | 'auth' | 'keyFile'>
-  | Omit<S3SourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'secretKeySet'>
+  | Omit<S3SourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'secretKeySet'>
   | Pick<AzureBlobSourceInfo, 'type' | 'account' | 'container' | 'prefix' | 'endpoint' | 'auth' | 'caBundlePath' | 'proxyUrl'>
   | Pick<KubernetesFilesSourceInfo, 'type' | 'context' | 'namespace' | 'workloadKind' | 'workloadName' | 'path'>
   | Pick<KubernetesLogsSourceInfo, 'type' | 'context' | 'namespace'>
   | Pick<DockerLogsSourceInfo, 'type' | 'context' | 'auth' | 'keyFile'>
-  | Omit<CloudWatchLogsSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'secretKeySet'>
+  | Omit<CloudWatchLogsSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'secretKeySet'>
   | Pick<SystemdJournalSourceInfo, 'type' | 'target' | 'host' | 'user' | 'port' | 'auth' | 'keyFile'>
-  | Omit<IbmMqSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'passwordSet' | 'passphraseSet'>
+  | Omit<IbmMqSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet'>
 
 type S3Settings = Extract<Target, { type: 's3' }>
 type CloudWatchSettings = Extract<Target, { type: 'cloudwatchLogs' }>
@@ -778,6 +787,13 @@ export function createCore(options: CoreOptions = {}): Core {
     withBackend(sourceId, (backend) => {
       if (backend.kind !== 'logs') throw new CoreError('NOT_A_LOG_STREAM', `A ${backend.kind === 'files' ? 'File' : 'Message'} Source has no Log Streams: ${path}`)
       return run(backend.logSource)
+    })
+
+  /** `run` with a Connected Source's Message Source, as withBackend runs it. */
+  const withMessageSource = <T>(sourceId: string, path: SourcePath, run: (messageSource: MessageSource) => Promise<T>) =>
+    withBackend(sourceId, (backend) => {
+      if (backend.kind !== 'messages') throw new CoreError('NOT_A_QUEUE', `A ${backend.kind === 'files' ? 'File' : 'Log'} Source has no Queues: ${path}`)
+      return run(backend.messageSource)
     })
 
   /**
@@ -1472,7 +1488,7 @@ export function createCore(options: CoreOptions = {}): Core {
   }
 
   /** Every setting but the name, label and remembered view choices, in a form that compares equal whatever order the keys were saved in. */
-  const target = ({ name: _, environmentId: __, lastNLines: ___, ...settings }: SavedSource) =>
+  const target = ({ name: _, environmentId: __, lastNLines: ___, firstNMessages: ____, ...settings }: SavedSource) =>
     JSON.stringify(Object.entries(settings).sort())
   const sameTarget = (a: SavedSource, b: SavedSource) => target(a) === target(b)
 
@@ -1518,8 +1534,11 @@ export function createCore(options: CoreOptions = {}): Core {
       sourceFor(sourceId) // an unknown Source is reported before any invalid settings
       const { saved, secret } = await validate(input, sourceId)
       const before = sourceFor(sourceId)
-      // What the user picked in its log views isn't among the settings edited, so it stays.
-      const remembered = before.lastNLines !== undefined && { lastNLines: before.lastNLines }
+      // What the user picked in its log views and Message lists isn't among the settings edited, so it stays.
+      const remembered = {
+        ...(before.lastNLines !== undefined && { lastNLines: before.lastNLines }),
+        ...(before.firstNMessages !== undefined && { firstNMessages: before.firstNMessages })
+      }
       const source = { id: sourceId, ...saved, ...remembered } as SavedSource
       const secretName = secretNameOf(source)
       const written = secret !== undefined ? secretName : undefined
@@ -1891,6 +1910,47 @@ export function createCore(options: CoreOptions = {}): Core {
       const checked = lastNLines === null ? null : checkLastNLines(lastNLines)
       const source = sourceFor(sourceId)
       const changed = checked === null ? withoutLastNLines(source) : { ...source, lastNLines: checked }
+      await commit(() => (sources[sources.indexOf(source)] = changed))
+    },
+
+    async peekQueue(sourceId, path, options = {}) {
+      await loaded
+      const asked = options.firstNMessages === undefined ? undefined : checkFirstNMessages(options.firstNMessages)
+      return withMessageSource(sourceId, path, async (messageSource) => {
+        await settingsLoaded
+        const firstNMessages = asked ?? sourceFor(sourceId).firstNMessages ?? settings.defaultFirstNMessages
+        const peekedAt = Date.now()
+        const { messages, cursor } = await messageSource.peek(path, { count: firstNMessages, ...(options.cursor !== undefined && { cursor: options.cursor }) })
+        return {
+          view: 'messages',
+          path,
+          name: queueNameOf(path) ?? path,
+          firstNMessages,
+          messages,
+          ...(cursor !== undefined && { cursor }),
+          peekedAt,
+          offersTime: messageSource.capabilities.messageTime
+        }
+      })
+    },
+
+    async peekDetails(sourceId, path, messageIds) {
+      await loaded
+      if (messageIds.length > messageDetailsLimit) {
+        throw new CoreError('INVALID_MESSAGE_COUNT', `At most ${messageDetailsLimit} Messages’ details are told at once, not ${messageIds.length}`)
+      }
+      return withMessageSource(sourceId, path, async (messageSource) => {
+        // Its Peek told them already.
+        if (!messageSource.peekDetails) throw new CoreError('UNKNOWN', `Its Messages’ details come as it’s Peeked: ${path}`)
+        return messageSource.peekDetails(path, messageIds)
+      })
+    },
+
+    async rememberFirstNMessages(sourceId, firstNMessages) {
+      await loaded
+      const checked = firstNMessages === null ? null : checkFirstNMessages(firstNMessages)
+      const source = sourceFor(sourceId)
+      const changed = checked === null ? withoutFirstNMessages(source) : { ...source, firstNMessages: checked }
       await commit(() => (sources[sources.indexOf(source)] = changed))
     },
 

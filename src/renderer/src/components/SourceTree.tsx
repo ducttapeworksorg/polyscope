@@ -20,6 +20,7 @@ import type {
   LogStreamNode,
   MessageNode,
   NodeStatus,
+  QueueNode,
   ReadyCount,
   SourceInfo,
   SourcePath,
@@ -59,8 +60,10 @@ interface Props {
   onOpenFile(source: SourceInfo, node: EntryNode, options?: { pinned: boolean }): void
   /** Opens a Log Stream in the preview tab, or in a tab of its own when pinned. */
   onOpenLog(source: SourceInfo, node: LogStreamNode, options?: { pinned: boolean }): void
-  /** Opens a file or Log Stream to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode): void
+  /** Opens a Queue, Peeking it, in the preview tab, or in a tab of its own when pinned; without it, Queues don't open. */
+  onOpenQueue?(source: SourceInfo, node: QueueNode, options?: { pinned: boolean }): void
+  /** Opens a file, Log Stream or Queue to the side, in another Pane; without it, the tree offers no "Open to the Side". */
+  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */
@@ -175,7 +178,7 @@ function useNow(ticking: boolean) {
 }
 
 export function SourceTree(props: Props) {
-  const { source, connection, onConnect, sourceActions, onContextMenu, selectedKey, onSelect, onOpenFile, onOpenLog, onOpenToSide, onFollowFile, onSaveFile } = props
+  const { source, connection, onConnect, sourceActions, onContextMenu, selectedKey, onSelect, onOpenFile, onOpenLog, onOpenQueue, onOpenToSide, onFollowFile, onSaveFile } = props
   const { sourceRowProps, treeProps, showDetails, theme, environment, onTrustHostKey } = props
   const now = useNow(showDetails)
   const id = useId()
@@ -558,8 +561,8 @@ export function SourceTree(props: Props) {
     return <MaterialIcon icon="folder" theme={theme} open={expanded.has(node.path)} />
   }
 
-  /** "Open to the Side" for a file or Log Stream, if offered. */
-  const toSideItems = (node: EntryNode | LogStreamNode): MenuItem[] =>
+  /** "Open to the Side" for a file, Log Stream or Queue, if offered. */
+  const toSideItems = (node: EntryNode | LogStreamNode | QueueNode): MenuItem[] =>
     onOpenToSide ? [{ label: t('tree.openToSide'), onSelect: () => onOpenToSide(source, node) }] : []
 
   /** Opens a Log Stream's log, from its row or a row standing in for it. */
@@ -642,7 +645,7 @@ export function SourceTree(props: Props) {
     return row({ ...common, folder: true, onActivate: () => toggle(node.path, shown.path) })
   }
 
-  /** A Message Source's node: a group expands like a folder; a Queue has nothing to open or expand. */
+  /** A Message Source's node: a group expands like a folder; a Queue opens its Message list. */
   const messageRow = (node: MessageNode, depth: number) => {
     const common = { path: node.path, depth, extra: { title: tooltip(node) } }
     if (node.kind === 'messageGroup') {
@@ -660,8 +663,9 @@ export function SourceTree(props: Props) {
       label: node.name,
       folder: false,
       icon: <QueueIcon />,
-      onActivate: () => undefined,
-      menuItems: [copyItem(t('tree.copyName'), node.name)],
+      onActivate: () => onOpenQueue?.(source, node),
+      ...(onOpenQueue && { onDoubleActivate: () => onOpenQueue(source, node, { pinned: true }) }),
+      menuItems: [...(onOpenQueue ? toSideItems(node) : []), copyItem(t('tree.copyName'), node.name)],
       badge: node.deadLetter && (
         <span className="tree-row__role" title={t('queue.deadLetter.tooltip')}>
           {t('queue.deadLetter')}
