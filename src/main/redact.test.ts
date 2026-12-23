@@ -123,4 +123,15 @@ describe('redact', () => {
     const key = '-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG9w0BBQ0w\n-----END ENCRYPTED PRIVATE KEY-----'
     expect(redact(`the client certificate's ${key} failed`)).toBe("the client certificate's [redacted private key] failed")
   })
+
+  it('removes a Solace Source’s SEMP password and passphrase, and what it signs in to SEMP with', () => {
+    expect(redact('{"type":"solace","host":"https://solace.internal:1943","messageVpn":"orders","user":"viewer","password":"hunter2","passphrase":"open sesame"}')).toBe(
+      '{"type":"solace","host":"https://solace.internal:1943","messageVpn":"orders","user":"viewer","password":"[redacted]","passphrase":"[redacted]"}'
+    )
+    expect(redact('GET https://viewer:hunter2@solace.internal:1943/SEMP/v2/monitor/msgVpns/orders failed')).toBe(
+      'GET https://[redacted]@solace.internal:1943/SEMP/v2/monitor/msgVpns/orders failed'
+    )
+    expect(redact('authorization: Basic dmlld2VyOmh1bnRlcjI=')).toBe('authorization: [redacted]')
+    expect(redact('Set-Cookie: Session=q1w2e3; HttpOnly; Path=/SEMP')).toBe('Set-Cookie: [redacted]')
+  })
 })

@@ -68,6 +68,7 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeM
       throw new CoreError('NOT_FOUND', `Nothing at ${path}`)
     },
     async peek(path, { count, cursor }) {
+      if (!capabilities.peek) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'The fake was told not to Peek')
       const waiting = messagesOn(path)
       const from = Number(cursor ?? 0)
       const next = from + count

@@ -101,6 +101,37 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
       expect(await listQueues(messageSource)).toEqual(before)
     })
 
+    it('changes nothing on the broker by listing: no Message is taken or delivered', async () => {
+      const { messageSource, untouched } = await subject()
+      const before = await untouched()
+      expect(before).toMatchObject({ depth: 3, deliveries: [expect.any(Number), expect.any(Number), expect.any(Number)] })
+      await listAll(messageSource, queuesPath)
+      messageSource.close?.()
+      expect(await untouched()).toEqual(before)
+    })
+
+    it('has nothing under a Queue', async () => {
+      const { messageSource, queue } = await subject()
+      await expect(messageSource.listPage(queuePathOf(queue))).rejects.toMatchObject({ code: 'NOT_A_FOLDER' })
+    })
+
+    it('fails with NOT_FOUND for what isn’t there', async () => {
+      const { messageSource } = await subject()
+      for (const path of ['nope', queuePathOf('NO.SUCH.QUEUE'), `${queuesPath}/`, `${queuesPath}/%`]) {
+        await expect(messageSource.listPage(path), path).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      }
+    })
+
+    if (!capabilities.peek) {
+      it('refuses to Peek, rather than showing no Messages', async () => {
+        const { messageSource, queue, emptyQueue } = await subject()
+        for (const name of [queue, emptyQueue]) {
+          await expect(messageSource.peek(queuePathOf(name), { count: 2 }), name).rejects.toMatchObject({ code: expect.stringMatching(/./) })
+        }
+      })
+      return
+    }
+
     it('Peeks a Queue’s Messages in delivery order, a page at a time, with their sizes and previews', async () => {
       const { messageSource, queue, payloads } = await subject()
       const { pages, messages, details } = await peekAll(messageSource, queuePathOf(queue), 2)
@@ -145,18 +176,6 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
 
       expect(second.messages).toEqual(first.messages)
       expect(await untouched()).toEqual(before)
-    })
-
-    it('has nothing under a Queue', async () => {
-      const { messageSource, queue } = await subject()
-      await expect(messageSource.listPage(queuePathOf(queue))).rejects.toMatchObject({ code: 'NOT_A_FOLDER' })
-    })
-
-    it('fails with NOT_FOUND for what isn’t there', async () => {
-      const { messageSource } = await subject()
-      for (const path of ['nope', queuePathOf('NO.SUCH.QUEUE'), `${queuesPath}/`, `${queuesPath}/%`]) {
-        await expect(messageSource.listPage(path), path).rejects.toMatchObject({ code: 'NOT_FOUND' })
-      }
     })
   })
 }

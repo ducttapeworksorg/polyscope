@@ -1,13 +1,8 @@
-import { request as httpRequest, type IncomingMessage } from 'node:http'
-import { request as httpsRequest } from 'node:https'
-import { messagePreviewLength, queueNameOf, queuePathOf, queuesPath, type MessageDetails, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
+import { messagePreviewLength, queueNameOf, queuePathOf, type MessageDetails, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
+import { createBrokerHttp, objectOf, type Answer, type BrokerHttpTarget, type BrokerRequest } from './broker-http'
 import { CoreError } from './core-error'
-import type { MessagePage, MessageSource, PeekedPage } from './message-source'
-import { networkAgents, type ClientCertificate, type NetworkSettings } from './network-agents'
-import { certificateCodes } from './network-errors'
-
-/** How many Queues are listed at a time. */
-export const mqPageSize = 100
+import type { MessageSource, PeekedPage } from './message-source'
+import { createQueueTree, queuePageSize } from './queue-tree'
 
 /** How many Messages are read at once to tell their details: mqweb gives one a request. */
 const detailsAtOnce = 6
@@ -24,15 +19,9 @@ const lookAhead = 1_000
 /** The largest `limit` mqweb takes. */
 const maxLimit = 2 ** 31 - 1
 
-/** How long mqweb may go quiet before it's given up on. */
-const timeout = 60_000
-
-/** What an IBM MQ Message Source needs to reach its queue manager: its settings, with its secrets and files read in. */
-export interface IbmMqTarget extends Omit<NetworkSettings, 'clientCertificate'> {
-  /** mqweb's address, a URL without a trailing '/'. */
-  host: string
+/** What an IBM MQ Message Source needs to reach its queue manager, `host` being mqweb's address. */
+export interface IbmMqTarget extends BrokerHttpTarget {
   queueManager: string
-  signIn: { user: string; password: string } | { certificate: ClientCertificate }
 }
 
 /** The parts of mqweb's answers Polyscope reads. */
@@ -60,23 +49,6 @@ interface MqscResponse {
 /** MQ's reason for a queue manager that's there but not running, MQRC_Q_MGR_NOT_AVAILABLE. */
 const notRunning = 2059
 
-/** A failure to reach mqweb at all, by the code Node gives, as a CoreError. */
-function reachError(error: NodeJS.ErrnoException, { host, signIn }: IbmMqTarget): CoreError {
-  const { code = '', message } = error
-  if (certificateCodes.has(code)) return new CoreError('CERTIFICATE_UNTRUSTED', `${host}: ${message}`)
-  const withCertificate = 'certificate' in signIn
-  if (code === 'EPROTO' || code.startsWith('ERR_SSL_')) {
-    const why =
-      !/alert/i.test(message) ? 'it may not be serving https there'
-      : withCertificate ? 'it may not trust the client certificate'
-      : 'it may want a client certificate'
-    return new CoreError('TLS_FAILED', `${host} refused the TLS connection; ${why} (${message.trim()})`)
-  }
-  // How a server that doesn't take a client certificate may hang up, before saying why.
-  const maybe = code === 'ECONNRESET' && withCertificate ? ', maybe not trusting the client certificate' : ''
-  return new CoreError('UNREACHABLE', `${host}: ${message}${maybe}`)
-}
-
 /** An answer mqweb failed a request with, as a CoreError. */
 function answerError(status: number, error: MqwebError | undefined, { host, queueManager }: IbmMqTarget): CoreError {
   if (status === 401) return new CoreError('AUTH_FAILED', error?.message ?? `HTTP 401 from ${host}`)
@@ -102,29 +74,6 @@ function peekError(status: number, error: MqwebError | undefined, target: IbmMqT
   if (error?.msgId === 'MQWB0312E') return new CoreError('QUEUE_NOT_PEEKABLE', message)
   if (error?.msgId === 'MQWB0037E') return new CoreError('NOT_FOUND', message)
   return answerError(status, error, target)
-}
-
-/** What mqweb answered a request with. */
-interface Answer {
-  status: number
-  /** Its body, or as much of it as was asked for. */
-  body: Buffer
-  /** How long its whole body is, in bytes. */
-  length: number
-}
-
-/** An answer read as far as its first `head` bytes, if it says how many there are in all, or else to its end. */
-async function answerOf(response: IncomingMessage, head = Infinity): Promise<Answer> {
-  const said = Number(response.headers['content-length'] ?? NaN)
-  const chunks: Buffer[] = []
-  let read = 0
-  for await (const chunk of response) {
-    chunks.push(chunk as Buffer)
-    read += (chunk as Buffer).length
-    // Leaving the loop closes the connection, so the rest of a huge payload never comes.
-    if (read >= head && read < said) break
-  }
-  return { status: response.statusCode ?? 500, body: Buffer.concat(chunks), length: read < said ? said : read }
 }
 
 /** The start of a payload on one line, without control characters, cut short to fit a preview. */
@@ -162,68 +111,36 @@ function isFrom(version: string, ...wanted: [number, number, number]) {
   return differs < 0 || (parts[differs] ?? 0) > wanted[differs]!
 }
 
-/** A JSON object's text parsed; undefined for anything else, like a web page. */
-function parseObject(text: string): Record<string, unknown> | undefined {
-  try {
-    const value: unknown = JSON.parse(text)
-    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-/** Orders Queues by name, as the sidebar does, telling apart names that differ only in case, which MQ allows. */
-const byName = (a: string, b: string) => natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0)
-
 /**
  * A Message Source over a queue manager's local and alias queues, through its mqweb server (ADR 0012), only ever read:
  * a GET, and the MQSC command DISPLAY QMGR, which is a POST but changes nothing. Queues are listed with version 1 of the
  * administrative REST API, the only one with a list of queues. They're Peeked with the messaging REST API, only ever
  * with GET, which browses: its DELETE takes a message.
  */
-export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPageSize } = {}): MessageSource {
-  const { host, queueManager, signIn, ...network } = target
-  const secure = host.startsWith('https:')
-  const agents = networkAgents({ ...network, ...('certificate' in signIn && { clientCertificate: signIn.certificate }) })
-  const signInHeaders = 'user' in signIn ? { authorization: `Basic ${Buffer.from(`${signIn.user}:${signIn.password}`).toString('base64')}` } : {}
+export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = queuePageSize } = {}): MessageSource {
+  const { host, queueManager } = target
+  const http = createBrokerHttp(target)
 
-  /** Sends mqweb a request for `path`: a GET, or a POST of `command`; reading no more of a long answer than `head` bytes takes. */
-  const request = (path: string, { command, head, accept = 'application/json' }: { command?: object; head?: number; accept?: string } = {}) => {
-    const body = command && JSON.stringify(command)
-    const headers = {
-      ...signInHeaders,
-      accept,
-      // mqweb asks for the header on anything but a GET, whatever its value.
-      ...(body && { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'ibm-mq-rest-csrf-token': 'polyscope' })
-    }
-    return new Promise<Answer>((resolve, reject) => {
-      const fail = (error: Error) => reject(reachError(error, target))
-      const options = { method: body ? 'POST' : 'GET', headers, timeout }
-      const onResponse = (response: IncomingMessage) => void answerOf(response, head).then(resolve, fail)
-      const url = `${host}/ibmmq/rest/${path}`
-      const sent = secure ? httpsRequest(url, { ...options, agent: agents.httpsAgent }, onResponse) : httpRequest(url, { ...options, agent: agents.httpAgent }, onResponse)
-      sent.on('error', fail)
-      sent.on('timeout', () => sent.destroy(new Error(`no answer in ${timeout / 1000} s`)))
-      sent.end(body)
-    })
-  }
+  /** Sends mqweb's REST API a request for `path`. */
+  const request = (path: string, { headers, ...options }: BrokerRequest = {}) =>
+    // mqweb asks for the header on anything but a GET, whatever its value.
+    http.request(`/ibmmq/rest/${path}`, { ...options, headers: { ...headers, ...(options.json && { 'ibm-mq-rest-csrf-token': 'polyscope' }) } })
 
   /** The error an answer names, if it's one of mqweb's own. */
-  const errorIn = ({ body }: Answer) => {
-    const errors = parseObject(body.toString())?.['error']
+  const errorIn = (answer: Answer) => {
+    const errors = objectOf(answer)?.['error']
     return Array.isArray(errors) ? (errors[0] as MqwebError) : undefined
   }
 
   /** An answer's JSON object, if it succeeded; or else fails as `failure` says. */
   const objectIn = (answer: Answer, failure = answerError) => {
-    const object = answer.status === 200 ? parseObject(answer.body.toString()) : undefined
+    const object = answer.status === 200 ? objectOf(answer) : undefined
     if (object) return object
     throw failure(answer.status, errorIn(answer), target)
   }
 
   /** Asks mqweb's administrative API for `path`: a GET, or a POST of `command`. */
-  const ask = async (path: string, command?: object) => objectIn(await request(`v1/admin/${path}`, command && { command }))
+  const ask = async (path: string, command?: object) => objectIn(await request(`v1/admin/${path}`, command && { json: command }))
 
   const qmgr = `qmgr/${encodeURIComponent(queueManager)}`
 
@@ -241,7 +158,7 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
     }
   }
 
-  /** Every Queue there is to show, in order, as they are now. */
+  /** Every Queue there is to show, as they are now. */
   const readQueues = async (): Promise<QueueNode[]> => {
     const [answer, deadLetter] = await Promise.all([ask(`${qmgr}/queue?status=status.currentDepth&attributes=alias.targetName,alias.targetType`), deadLetterQueue()])
     if (!Array.isArray(answer['queue'])) throw new CoreError('NOT_MQWEB', `No list of queues from ${host}`)
@@ -249,24 +166,12 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
     const depths = new Map(queues.filter(({ type }) => type === 'local').map(({ name, status }) => [name, status?.currentDepth]))
     return queues
       .filter(({ name, type }) => (type === 'local' || type === 'alias') && (!name.startsWith('SYSTEM.') || name === deadLetter))
-      .sort((a, b) => byName(a.name, b.name))
       .map(({ name, type, alias }) => {
         // An alias holds nothing itself: what's waiting is on the queue it stands for, if that's a local one, not a topic.
         const holder = type === 'local' ? name : alias?.targetType === 'topic' ? undefined : alias?.targetName
         const depth = holder === undefined ? undefined : depths.get(holder)
         return { kind: 'queue', name, path: queuePathOf(name), ...(depth !== undefined && { depth }), ...(name === deadLetter && { deadLetter: true }) }
       })
-  }
-
-  // mqweb gives every queue at once, so the pages are cut from the list the first one read.
-  let listed: QueueNode[] | undefined
-
-  const listQueues = async (cursor?: string): Promise<MessagePage> => {
-    const queues = cursor !== undefined && listed ? listed : (listed = await readQueues())
-    // A page goes on from the last name before it, so that it's right even if the list has been read again since.
-    const rest = cursor === undefined ? queues : queues.filter(({ name }) => byName(name, cursor) > 0)
-    const nodes = rest.slice(0, pageSize)
-    return { nodes, ...(rest.length > pageSize && { cursor: nodes.at(-1)!.name }) }
   }
 
   /** The messaging API's version to Peek with, once it's clear this mqweb can. */
@@ -345,7 +250,7 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
 
   /** What one Message's payload is, read by its ID. */
   const detailsOf = async (queue: string, id: string): Promise<MessageDetails> => {
-    const answer = await request(`${queue}/message?messageId=${encodeURIComponent(id)}`, { head: previewBytes, accept: 'text/plain, application/json' })
+    const answer = await request(`${queue}/message?messageId=${encodeURIComponent(id)}`, { head: previewBytes, headers: { accept: 'text/plain, application/json' } })
     if (answer.status === 200) return { state: 'read', size: answer.length, preview: previewOf(answer.body) }
     if (answer.status === 204) return { state: 'gone' }
     const failure = peekError(answer.status, errorIn(answer), target)
@@ -369,21 +274,11 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
   }
 
   return {
-    capabilities: { queueDepth: true, messageTime: false },
+    capabilities: { peek: true, follow: false, queueDepth: true, messageTime: false },
+    // mqweb gives every queue at once.
+    listPage: createQueueTree(readQueues, pageSize),
     peek,
     peekDetails,
-    async listPage(path, cursor) {
-      if (!path) return { nodes: [{ kind: 'messageGroup', of: 'queues', name: queuesPath, path: queuesPath }] }
-      if (path === queuesPath) return listQueues(cursor)
-      const name = queueNameOf(path)
-      if (name !== undefined && (await readQueues()).some((queue) => queue.name === name)) {
-        throw new CoreError('NOT_A_FOLDER', `A Queue has nothing under it: ${name}`)
-      }
-      throw new CoreError('NOT_FOUND', `Nothing at ${path}`)
-    },
-    close() {
-      agents.httpAgent.destroy()
-      agents.httpsAgent.destroy()
-    }
+    close: http.close
   }
 }

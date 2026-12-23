@@ -645,7 +645,7 @@ export function SourceTree(props: Props) {
     return row({ ...common, folder: true, onActivate: () => toggle(node.path, shown.path) })
   }
 
-  /** A Message Source's node: a group expands like a folder; a Queue opens its Message list. */
+  /** A Message Source's node: a group expands like a folder; a Queue opens its Message list, or says why it can't be Peeked. */
   const messageRow = (node: MessageNode, depth: number) => {
     const common = { path: node.path, depth, extra: { title: tooltip(node) } }
     if (node.kind === 'messageGroup') {
@@ -665,7 +665,7 @@ export function SourceTree(props: Props) {
       icon: <QueueIcon />,
       onActivate: () => onOpenQueue?.(source, node),
       ...(onOpenQueue && { onDoubleActivate: () => onOpenQueue(source, node, { pinned: true }) }),
-      menuItems: [...(onOpenQueue ? toSideItems(node) : []), copyItem(t('tree.copyName'), node.name)],
+      menuItems: [...(onOpenQueue && !node.unpeekable ? toSideItems(node) : []), copyItem(t('tree.copyName'), node.name)],
       badge: node.deadLetter && (
         <span className="tree-row__role" title={t('queue.deadLetter.tooltip')}>
           {t('queue.deadLetter')}
@@ -687,6 +687,7 @@ export function SourceTree(props: Props) {
     : source.type === 'cloudwatchLogs' && !path ? 'tree.noLogGroups'
     : source.type === 'systemdJournal' && !path ? 'tree.noUnits'
     : source.type === 'ibmMq' ? 'tree.noQueues'
+    : source.type === 'solace' ? 'tree.noQueuesInVpn'
     : !['kubernetesLogs', 'dockerLogs', 'cloudwatchLogs', 'systemdJournal'].includes(source.type) ? 'tree.emptyFolder'
     : path ? 'tree.emptyLogNode'
     : 'tree.emptyNamespace'
@@ -840,7 +841,7 @@ export function SourceTree(props: Props) {
       </span>
     ) : null
   // Always there while verification is off, connected or not, so it's never forgotten.
-  const tlsOff = (source.type === 's3' || source.type === 'ibmMq') && !source.verifyTls
+  const tlsOff = (source.type === 's3' || source.type === 'ibmMq' || source.type === 'solace') && !source.verifyTls
   const badges = (
     <>
       {tlsOff && (

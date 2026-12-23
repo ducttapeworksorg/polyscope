@@ -2,13 +2,17 @@ import { describe } from 'vitest'
 import { createFakeMessageSource } from './fake-message-source'
 import { describeMessageSourceContract } from './message-source-contract'
 
-// The contract checks only what a Source Type says it offers: a fake offering nothing, telling its Messages' details only
-// when asked, and one offering everything, telling them as it Peeks.
+// The contract checks only what a Source Type says it offers: a fake that only lists, one that Peeks too, telling its
+// Messages' details only when asked, and one offering everything, telling them as it Peeks.
 describe('a fake Message Source', () => {
-  for (const offers of [false, true]) {
-    const capabilities = { queueDepth: offers, messageTime: offers }
-    describeMessageSourceContract(`A fake offering ${offers ? 'everything' : 'nothing more'}`, capabilities, async () => {
-      const messageSource = createFakeMessageSource({ capabilities, detailsWithPeek: offers })
+  const offered = [
+    ['no more than listing', { peek: false, follow: false, queueDepth: true, messageTime: false }],
+    ['only Peeking', { peek: true, follow: false, queueDepth: false, messageTime: false }],
+    ['everything', { peek: true, follow: true, queueDepth: true, messageTime: true }]
+  ] as const
+  for (const [what, capabilities] of offered) {
+    describeMessageSourceContract(`A fake offering ${what}`, capabilities, async () => {
+      const messageSource = createFakeMessageSource({ capabilities, detailsWithPeek: capabilities.messageTime })
       return {
         messageSource,
         queue: 'orders.in',

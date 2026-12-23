@@ -1,6 +1,6 @@
 # Sources
 
-A **Source** is one place Polyscope reads from: a folder, a folder on a server, a bucket, a blob container, a Workload's files, a namespace's logs, a Docker engine's container logs, an AWS region's CloudWatch logs, a Linux host's systemd journal, or a queue manager's Queues. You configure each one once, give it a name, and it stays in the sidebar, grouped by its Source Type.
+A **Source** is one place Polyscope reads from: a folder, a folder on a server, a bucket, a blob container, a Workload's files, a namespace's logs, a Docker engine's container logs, an AWS region's CloudWatch logs, a Linux host's systemd journal, or the Queues of a queue manager or a Message VPN. You configure each one once, give it a name, and it stays in the sidebar, grouped by its Source Type.
 
 To add one, choose **+** next to **Sources** at the top of the sidebar, pick a **Source Type**, and fill in the rest. **Test connection** checks the settings without saving anything.
 
@@ -18,7 +18,7 @@ Drag a Source to reorder it within its group. Click a group's header to collapse
 
 ### Proxy environment variables
 
-S3-compatible Storage, Azure Blob Storage, CloudWatch Logs and IBM MQ Sources with no **Proxy** of their own, and Kubernetes Sources whose kubeconfig names no `proxy-url`, take the proxy from the environment, the way `kubectl` does:
+S3-compatible Storage, Azure Blob Storage, CloudWatch Logs, IBM MQ and Solace PubSub+ Sources with no **Proxy** of their own, and Kubernetes Sources whose kubeconfig names no `proxy-url`, take the proxy from the environment, the way `kubectl` does:
 
 - `HTTPS_PROXY` for an `https` address, `HTTP_PROXY` for an `http` one. Each is read before its lowercase spelling (`https_proxy`, `http_proxy`), and a blank one counts as unset.
 - `NO_PROXY` (or else `no_proxy`) lists the hosts reached directly, separated by commas: `*` for every host, a domain for it and its subdomains (`corp`), a domain starting with `.` or `*.` for its subdomains only (`.corp`), an address or a range of them (`10.0.0.0/8`), any of them with a port (`kube.corp:6443`).
@@ -392,6 +392,38 @@ Some things can't be shown:
 - **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other is listed, and says its payload can't be read; so does a Message with the same ID as an earlier one, as mqweb reads only the first with an ID.
 - **Queues with `GET(DISABLED)`**, which can't be Peeked. Polyscope says so, rather than show them as empty.
 - **Aliases of anything but a local queue** on the same queue manager.
+
+## Solace PubSub+
+
+The Queues of one Message VPN, each with how many Messages are waiting on it. Polyscope reads them through **SEMP**, the broker's management API, so there's no Solace client to install. It never publishes, takes, moves or deletes a Message, and changes nothing on the broker.
+
+Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so.
+
+### What to ask your Solace administrator for
+
+- **The broker's SEMP address.** It's the address PubSub+ Manager opens at. A software broker serves it on port 1943 (`https`) or 8080 (`http`) unless that's been changed; for PubSub+ Cloud, it's with the service's management connection details.
+- **A management user with read-only access to the Message VPN.** That's a login for PubSub+ Manager and SEMP, with the VPN access level `read-only`; it needs no global access. A **client username**, which applications connect with, isn't one: SEMP refuses it as a wrong password.
+
+### Settings
+
+- **SEMP URL**: like `https://solace.internal:1943`; `https` is assumed. An address copied from PubSub+ Manager works, and the path from `/SEMP` on is dropped.
+- **Message VPN**: its name, like `default`, capitals and all.
+- **Sign in with**:
+  - **Password**: the management **User** and **Password**. The password is stored encrypted.
+  - **Client certificate**: a **Certificate file**, PEM or PKCS #12 (`.p12`, `.pfx`), which the broker is set up to map to a management user. A PEM certificate's **Private key file** can be left blank if the key is in the same file. A **Passphrase**, for an encrypted key or a PKCS #12 file, is stored encrypted; the files are read from where they are each time the Source connects.
+- **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own.
+- **Verify TLS certificates**: turn it off only when you must. The Source shows a **TLS** warning while it's off.
+- **Proxy**: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply.
+
+A new Source is named after its Message VPN. **Test connection** looks the Message VPN up and asks for its Queues, and says which step failed: the broker couldn't be reached, something else answered at that address, its certificate isn't trusted, the user or password was refused, the user signed in but may not read the Message VPN, or there's no such Message VPN.
+
+### The tree
+
+**Queues** lists the Message VPN's queues by name, a hundred at a time, with **Load more…** for the rest. The number at the end of a row is how many Messages are waiting.
+
+Dead-letter Queues, which Solace calls dead message queues, are marked **Dead-letter**: any queue that another names as its dead message queue, and `#DEAD_MSG_QUEUE`, the one queues use unless they name another. Temporary queues, and the broker's own whose names start with `#`, are hidden, but for `#DEAD_MSG_QUEUE`.
+
+Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again.
 
 ## Environments
 

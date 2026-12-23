@@ -48,6 +48,7 @@
   --type-cloudwatch-logs: #e8a87c;
   --type-systemd-journal: #9cd38a;
   --type-ibm-mq: #e39ac0;
+  --type-solace: #5fc9a8;
 
   --font-ui: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
   --font-mono: 'Red Hat Mono Variable', ui-monospace, monospace;
@@ -104,6 +105,7 @@
   --type-cloudwatch-logs: #b05a1e;
   --type-systemd-journal: #3d7a2a;
   --type-ibm-mq: #a83a73;
+  --type-solace: #17775a;
 
   color-scheme: light;
 }
@@ -1122,6 +1124,10 @@ body.is-resizing-rows {
 
 .source-group--ibmMq {
   --group-hue: var(--type-ibm-mq);
+}
+
+.source-group--solace {
+  --group-hue: var(--type-solace);
 }
 
 .source-group + .source-group {

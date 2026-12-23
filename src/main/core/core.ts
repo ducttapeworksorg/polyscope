@@ -38,6 +38,7 @@ import type {
   NewEnvironment,
   NewIbmMqSource,
   NewS3Source,
+  NewSolaceSource,
   NewSource,
   NewSshFilesSource,
   LargeFile,
@@ -45,6 +46,7 @@ import type {
   OpenOptions,
   OpenedFile,
   S3SourceInfo,
+  SolaceSourceInfo,
   SourceInfo,
   SourcePath,
   SourceTypeId,
@@ -62,6 +64,7 @@ import { stripAnsi } from './ansi'
 import { awsProfileRegion, listAwsProfiles } from './aws-profiles'
 import type { AwsCredentials } from './aws-sign-in'
 import { checkConnectionString, checkSas, createAzureBlobFileSource, type AzureBlobTarget } from './azure-blob-file-source'
+import type { BrokerHttpTarget } from './broker-http'
 import { readClientCertificate } from './client-certificate'
 import { createCloudWatchLogSource, type CloudWatchTarget } from './cloudwatch-log-source'
 import { CoreError } from './core-error'
@@ -90,7 +93,7 @@ import { listNamespaces } from './kubernetes-api'
 import { createKubernetesFileSource, listWorkloads } from './kubernetes-file-source'
 import { createKubernetesLogSource } from './kubernetes-log-source'
 import { createHostKeyStore } from './host-keys'
-import { createIbmMqMessageSource, type IbmMqTarget } from './ibm-mq-message-source'
+import { createIbmMqMessageSource } from './ibm-mq-message-source'
 import { createJournalLogSource, journalHostOver, thisMachine } from './journal-log-source'
 import { languageFor } from './languages'
 import { chunksOf, openLargeFile, readLastLinesBytes, lastLinesOf, type OpenLargeFile } from './large-file'
@@ -103,6 +106,7 @@ import type { MessageSource } from './message-source'
 import { readCaBundle } from './network-agents'
 import { createRegistryStore, emptyRegistry, type SavedSource } from './registry-store'
 import { createS3FileSource, type S3Target } from './s3-file-source'
+import { createSolaceMessageSource } from './solace-message-source'
 import { saveCopy as startSaveCopy, saveHeldCopy, type SavingCopy } from './save-copy'
 import { createSecretStore, type SecretStore } from './secret-store'
 import { createSettingsStore } from './settings-store'
@@ -179,6 +183,7 @@ function withDefaults(saved: SavedSource): SavedSource {
     case 'kubernetesFiles':
     case 'kubernetesLogs':
     case 'ibmMq':
+    case 'solace':
       return source
   }
 }
@@ -198,21 +203,30 @@ type Target =
   | Omit<CloudWatchLogsSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'secretKeySet'>
   | Pick<SystemdJournalSourceInfo, 'type' | 'target' | 'host' | 'user' | 'port' | 'auth' | 'keyFile'>
   | Omit<IbmMqSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet'>
+  | Omit<SolaceSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet'>
 
 type S3Settings = Extract<Target, { type: 's3' }>
 type CloudWatchSettings = Extract<Target, { type: 'cloudwatchLogs' }>
 type AzureBlobSettings = Extract<Target, { type: 'azureBlob' }>
 type IbmMqSettings = Extract<Target, { type: 'ibmMq' }>
+type SolaceSettings = Extract<Target, { type: 'solace' }>
 
 /** Whether a Source is on AWS, signing in as an S3 Source does. */
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
   settings.type === 's3' || settings.type === 'cloudwatchLogs'
 
+/** Whether a Source is a Message Source, signing in to its broker's management API. */
+const isBrokerSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'ibmMq' | 'solace' }> =>
+  settings.type === 'ibmMq' || settings.type === 'solace'
+
+/** What needs a Message Source's settings, in a failure saying what's missing. */
+const brokerWho = { ibmMq: 'An IBM MQ Source', solace: 'A Solace Source' } as const
+
 /**
  * The name a Source's one secret is stored under, when its settings have a use for one: a Source on AWS's secret key
  * when it signs in with keys, an Azure Blob Storage Source's connection string or SAS, an SSH Files Source's (or a Docker
- * Logs Source's, for an ssh:// host, or a systemd Journal Source's, on a host over SSH) key file passphrase or password, an
- * IBM MQ Source's password or client certificate's passphrase.
+ * Logs Source's, for an ssh:// host, or a systemd Journal Source's, on a host over SSH) key file passphrase or password, a
+ * Message Source's password or client certificate's passphrase.
  */
 function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: string }) {
   if (settings.type === 's3' || settings.type === 'cloudwatchLogs') return (settings.auth ?? defaultAwsAuth(settings.type)) === 'keys' ? 'secretKey' : undefined
@@ -220,7 +234,7 @@ function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: st
     const auth = settings.auth ?? 'connectionString'
     return auth === 'azureCli' ? undefined : auth
   }
-  if (settings.type === 'ibmMq') return settings.auth === 'certificate' ? 'passphrase' : 'password'
+  if (settings.type === 'ibmMq' || settings.type === 'solace') return settings.auth === 'certificate' ? 'passphrase' : 'password'
   if (settings.type === 'systemdJournal' && settings.target !== 'ssh') return undefined
   if (settings.type !== 'sshFiles' && settings.type !== 'dockerLogs' && settings.type !== 'systemdJournal') return undefined
   const auth = settings.auth ?? (settings.type === 'sshFiles' ? 'keyFile' : 'agent')
@@ -234,8 +248,8 @@ const signsInOverSsh = <S extends { type: SourceTypeId }>(settings: S): settings
   settings.type === 'sshFiles' || settings.type === 'dockerLogs' || settings.type === 'systemdJournal'
 
 /** Whether a Source Type's Sources may keep a passphrase or a password, whichever they sign in with. */
-const keepsPassphraseOrPassword = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'sshFiles' | 'dockerLogs' | 'systemdJournal' | 'ibmMq' }> =>
-  signsInOverSsh(settings) || settings.type === 'ibmMq'
+const keepsPassphraseOrPassword = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'sshFiles' | 'dockerLogs' | 'systemdJournal' | 'ibmMq' | 'solace' }> =>
+  signsInOverSsh(settings) || isBrokerSource(settings)
 
 /** An http(s) address as a URL with a scheme (`scheme` unless given), or blank if it's blank; failing with `code` if it's neither. */
 function normaliseUrl(input: string, scheme: 'http' | 'https', code: 'INVALID_HOST' | 'INVALID_PROXY') {
@@ -367,6 +381,7 @@ function targetOf(input: NewSource): Target {
   if (input.type === 'azureBlob') return azureBlobTargetOf(input)
   if (input.type === 'cloudwatchLogs') return cloudWatchTargetOf(input)
   if (input.type === 'ibmMq') return ibmMqTargetOf(input)
+  if (input.type === 'solace') return solaceTargetOf(input)
   if (input.type === 'systemdJournal') {
     // As for Docker's ssh:// contexts, the agent unless told: it signs in without Polyscope holding a key or password.
     if (input.target === 'ssh') return { type: 'systemdJournal', target: 'ssh', ...sshServerSettingsOf(input, 'agent', sshWho.systemdJournal) }
@@ -421,26 +436,29 @@ function cloudWatchTargetOf(input: NewCloudWatchLogsSource): CloudWatchSettings 
 }
 
 /**
- * An IBM MQ Source's settings, checked and trimmed: only what the chosen way of signing in uses is kept, as for a Source
- * on AWS.
+ * Where a Message Source's broker serves its management API, checked: the address with everything from `apiPath` on
+ * dropped, whatever page of the broker's it was copied from, and without a user and password in it, which would be saved
+ * as they are. `server` is what the address is of.
  */
-function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
+function brokerHostOf(input: NewIbmMqSource | NewSolaceSource, server: string, apiPath: RegExp) {
   const address = normaliseUrl(input.host ?? '', 'https', 'INVALID_HOST')
-  if (!address) throw new CoreError('HOST_REQUIRED', 'An IBM MQ Source needs the address of its mqweb server')
-  // Whatever page of mqweb the address was copied from, and without a user and password in it, which would be saved as they are.
+  if (!address) throw new CoreError('HOST_REQUIRED', `${brokerWho[input.type]} needs the address of its ${server}`)
   const { origin, pathname } = new URL(address)
-  const host = `${origin}${pathname.replace(/\/ibmmq(\/.*)?$/, '').replace(/\/+$/, '')}`
-  const queueManager = input.queueManager?.trim() ?? ''
-  if (!queueManager) throw new CoreError('QUEUE_MANAGER_REQUIRED', 'An IBM MQ Source needs a queue manager')
+  return `${origin}${pathname.replace(apiPath, '').replace(/\/+$/, '')}`
+}
+
+/**
+ * How a Message Source signs in to its broker and what it trusts, checked and trimmed: only what the chosen way of signing
+ * in uses is kept, as for a Source on AWS.
+ */
+function brokerSignInOf(input: NewIbmMqSource | NewSolaceSource) {
+  const who = brokerWho[input.type]
   const auth = input.auth ?? 'password'
   const user = auth === 'password' ? (input.user?.trim() ?? '') : ''
-  if (auth === 'password' && !user) throw new CoreError('USERNAME_REQUIRED', 'An IBM MQ Source signing in with a password needs a user')
+  if (auth === 'password' && !user) throw new CoreError('USERNAME_REQUIRED', `${who} signing in with a password needs a user`)
   const certFile = auth === 'certificate' ? (input.certFile?.trim() ?? '') : ''
-  if (auth === 'certificate' && !certFile) throw new CoreError('CERTIFICATE_REQUIRED', 'An IBM MQ Source signing in with a certificate needs its file')
+  if (auth === 'certificate' && !certFile) throw new CoreError('CERTIFICATE_REQUIRED', `${who} signing in with a certificate needs its file`)
   return {
-    type: 'ibmMq',
-    host,
-    queueManager,
     auth,
     user,
     certFile,
@@ -449,6 +467,22 @@ function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
     caBundlePath: input.caBundlePath?.trim() ?? '',
     proxyUrl: normaliseUrl(input.proxyUrl ?? '', 'http', 'INVALID_PROXY')
   }
+}
+
+/** An IBM MQ Source's settings, checked and trimmed. */
+function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
+  const host = brokerHostOf(input, 'mqweb server', /\/ibmmq(\/.*)?$/)
+  const queueManager = input.queueManager?.trim() ?? ''
+  if (!queueManager) throw new CoreError('QUEUE_MANAGER_REQUIRED', 'An IBM MQ Source needs a queue manager')
+  return { type: 'ibmMq', host, queueManager, ...brokerSignInOf(input) }
+}
+
+/** A Solace Source's settings, checked and trimmed. */
+function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
+  const host = brokerHostOf(input, 'broker’s SEMP', /\/SEMP(\/.*)?$/i)
+  const messageVpn = input.messageVpn?.trim() ?? ''
+  if (!messageVpn) throw new CoreError('MESSAGE_VPN_REQUIRED', 'A Solace Source needs a Message VPN')
+  return { type: 'solace', host, messageVpn, ...brokerSignInOf(input) }
 }
 
 /** A key prefix as a Source is rooted at it: no leading or trailing '/', blank for everything. */
@@ -517,15 +551,15 @@ async function s3TargetOf(settings: S3Settings, secretKey?: string): Promise<S3T
   return { host, bucket, prefix, region, pathStyle, credentials, verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
 }
 
-/** What an IBM MQ Message Source needs to reach its queue manager: the settings, with the password or client certificate, and CA bundle, read in. */
-async function ibmMqTargetReadIn(settings: IbmMqSettings, secret?: string): Promise<IbmMqTarget> {
-  const { host, queueManager, auth, user, certFile, keyFile, verifyTls, proxyUrl } = settings
-  const signInWith = async (): Promise<IbmMqTarget['signIn']> => {
+/** What reaching a Message Source's broker takes: its settings, with the password or client certificate, and CA bundle, read in. */
+async function brokerTargetReadIn(settings: IbmMqSettings | SolaceSettings, secret?: string): Promise<BrokerHttpTarget> {
+  const { host, auth, user, certFile, keyFile, verifyTls, proxyUrl } = settings
+  const signInWith = async (): Promise<BrokerHttpTarget['signIn']> => {
     if (auth === 'certificate') return { certificate: await readClientCertificate({ certFile, keyFile, ...(secret !== undefined && { passphrase: secret }) }) }
     if (secret === undefined) throw new CoreError('PASSWORD_REQUIRED', 'No password is stored for this Source')
     return { user, password: secret }
   }
-  return { host, queueManager, signIn: await signInWith(), verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
+  return { host, signIn: await signInWith(), verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
 }
 
 /**
@@ -1227,7 +1261,9 @@ export function createCore(options: CoreOptions = {}): Core {
     const page = await messageSource.listPage(path, cursor)
     const nodes = page.nodes.map((node) => {
       const shown = { ...node }
-      if (shown.kind === 'queue' && !messageSource.capabilities.queueDepth) delete shown.depth
+      if (shown.kind !== 'queue') return shown
+      if (!messageSource.capabilities.queueDepth) delete shown.depth
+      if (!messageSource.capabilities.peek) shown.unpeekable = true
       return shown
     })
     return page.cursor === undefined ? nodes : [...nodes, { kind: 'more', path, cursor: page.cursor }]
@@ -1357,16 +1393,23 @@ export function createCore(options: CoreOptions = {}): Core {
     return { ...logSource, close: () => connection.close(), onDropped: (listener) => connection.onDrop(listener) }
   }
 
-  /** Opens an IBM MQ Source's queue manager, once it has listed its Queues, which is all that shows it's there, and that signing in gave a role to. */
-  const reachIbmMq = async (target: IbmMqSettings, secret?: string) => {
-    const messageSource = createIbmMqMessageSource(await ibmMqTargetReadIn(target, secret))
+  /** A Message Source, once `check` shows its broker is there and lets it list Queues; closed if not. */
+  const checked = async <M extends MessageSource>(messageSource: M, check: (messageSource: M) => Promise<unknown>) => {
     try {
-      await messageSource.listPage(queuesPath)
+      await check(messageSource)
     } catch (error) {
       messageSource.close?.()
       throw error
     }
     return messageSource
+  }
+
+  /** Opens a Message Source's broker. */
+  const reachBroker = async (target: IbmMqSettings | SolaceSettings, secret?: string): Promise<MessageSource> => {
+    const reached = await brokerTargetReadIn(target, secret)
+    if (target.type === 'solace') return checked(createSolaceMessageSource({ ...reached, messageVpn: target.messageVpn }), (solace) => solace.checkAccess())
+    // Listing its Queues is all that shows a queue manager is there, and that signing in gave a role to.
+    return checked(createIbmMqMessageSource({ ...reached, queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
   }
 
   /**
@@ -1389,7 +1432,7 @@ export function createCore(options: CoreOptions = {}): Core {
       serverVersion = engine.version
     } else if (target.type === 'cloudwatchLogs') backend = { kind: 'logs', logSource: createCloudWatchLogSource(await cloudWatchTargetReadIn(target, secret)) }
     else if (target.type === 'systemdJournal') backend = { kind: 'logs', logSource: await reachJournal(target, secret) }
-    else if (target.type === 'ibmMq') backend = { kind: 'messages', messageSource: await reachIbmMq(target, secret) }
+    else if (isBrokerSource(target)) backend = { kind: 'messages', messageSource: await reachBroker(target, secret) }
     else backend = { kind: 'logs', logSource: await reachKubernetes(target) }
     try {
       return { backend, nodes: await listBackend(backend, ''), ...(serverVersion !== undefined && { serverVersion }) }
@@ -1441,7 +1484,7 @@ export function createCore(options: CoreOptions = {}): Core {
     if (target.type === 'kubernetesLogs' || target.type === 'kubernetesFiles' || (target.type === 'systemdJournal' && target.target === 'thisMachine')) {
       return { saved: { ...target, name, ...label } }
     }
-    // A Source on AWS, an SSH Files, a Docker Logs, a systemd Journal or an IBM MQ Source isn't reached until it's
+    // A Source on AWS, an SSH Files, a Docker Logs, a systemd Journal or a Message Source isn't reached until it's
     // connected: it may be saved while its server, its engine's ssh:// host, or its host, is away.
     const typed = await secretFor(input)
     if (isAwsSource(target) && target.auth === 'keys' && typed === undefined && (await secretFor(input, editing)) === undefined) {
@@ -1461,7 +1504,7 @@ export function createCore(options: CoreOptions = {}): Core {
     }
     const withPassword =
       overSsh?.server.auth === 'password' ? overSsh.who
-      : target.type === 'ibmMq' && target.auth === 'password' ? 'An IBM MQ Source'
+      : isBrokerSource(target) && target.auth === 'password' ? brokerWho[target.type]
       : undefined
     if (withPassword && typed === undefined && (await secretFor(input, editing)) === undefined) {
       throw new CoreError('PASSWORD_REQUIRED', `${withPassword} signing in with a password needs one`)
