@@ -4,7 +4,7 @@ import { core, CoreCallError, describeError } from '../core-client'
 import { createFollowFeed } from '../follow-feed'
 import type { LogLevel } from '../log-level'
 import { shortId } from '../message-properties'
-import { targetOf } from '../source-types'
+import { targetOf } from '../source-target'
 import { sinceTimeOf, type SinceChoice } from '../since'
 import {
   activateTab,

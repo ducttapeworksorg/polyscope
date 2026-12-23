@@ -74,6 +74,7 @@ beforeEach(async () => {
     saveLogCopy: async () => ({ ok: true, value: null }),
     saveMessageCopy: async () => ({ ok: true, value: null }),
     retitle: async () => {},
+    openFailed: async () => {},
     sourcesChanged: () => {},
     ownViewer: async () => true,
     onOwnViewerChanged: (listener) => {

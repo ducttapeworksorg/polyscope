@@ -464,7 +464,6 @@ const firstRunAzure: [string, () => Promise<void>][] = [
   ]
 ]
 
-/** A tree node's name, or its kind if it has none (an error's). */
 /**
  * Runs `test` with an IBM MQ Source of a stand-in mqweb, whose Queue `ORDERS.IN` has two Messages, then deletes the
  * Source and checks that nothing but reads reached the broker (ADR 0011).
@@ -507,6 +506,7 @@ const order = { kind: 'message', path: messagePathOf(ordersIn.path, orderId), na
 const viewerTabs = () =>
   vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).filter(({ input }) => input instanceof vscode.TabInputWebview && input.viewType.endsWith(viewerViewType)).length
 
+/** A tree node's name, or its kind if it has none (an error's). */
 const nameOf = (node: { kind: string; name?: string }) => node.name ?? node.kind
 
 /** Collects the lines every Follow gets from now on, until `unsubscribe`. */
@@ -1270,6 +1270,74 @@ const firstRun: [string, () => Promise<void>][] = [
         await assert.rejects(read('ORDERS.DEAD', 'dead-1'), /mqweb can’t return this Message’s payload/)
         await assert.rejects(read('ORDERS.IN', 'taken'), /no longer on the Queue/)
       })
+    }
+  ],
+  [
+    'a Queue that couldn’t be Peeked is Peeked again when opened again, in place of the tab that failed',
+    async () => {
+      const { core, open } = await extension()
+
+      await withMqSource(core, async (source, mqweb) => {
+        const listed = () => mqweb.requests.filter(({ path }) => path.includes('/ORDERS.IN/messagelist')).length
+        await core.connect(source.id)
+        const before = viewerTabs()
+        mqweb.failingMessaging = { status: 403, msgId: 'MQWB0108E', message: 'Not granted MQWebUser.' }
+        await open({ ...ordersIn, sourceId: source.id })
+        await eventually(() => assert.ok(listed() > 0))
+        // Told to the user by now.
+        await sleep(500)
+        delete mqweb.failingMessaging
+        const failed = listed()
+
+        await open({ ...ordersIn, sourceId: source.id })
+
+        await eventually(() => assert.ok(listed() > failed, 'It’s Peeked again'))
+        await eventually(() => assert.equal(viewerTabs(), before + 1))
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      })
+    }
+  ],
+  [
+    'a Queue’s tab outlives its Source being renamed, and closes once the Source points somewhere else',
+    async () => {
+      const { core, open, shell } = await extension()
+
+      await withMqSource(core, async (source, mqweb) => {
+        const settings = { type: 'ibmMq', name: 'Renamed', host: mqweb.url, queueManager: 'QM1', auth: 'password', user: mqweb.user } as const
+        await core.connect(source.id)
+        const before = viewerTabs()
+        await open({ ...ordersIn, sourceId: source.id })
+        await eventually(() => activeViewerTab('ORDERS.IN'))
+
+        await core.editSource(source.id, settings)
+        shell.sourcesChanged()
+        await sleep(500)
+        await open({ ...ordersIn, sourceId: source.id })
+        await sleep(500)
+        assert.equal(viewerTabs(), before + 1)
+
+        await core.editSource(source.id, { ...settings, queueManager: 'QM2' })
+        shell.sourcesChanged()
+        await eventually(() => assert.equal(viewerTabs(), before))
+      })
+    }
+  ],
+  [
+    'with ownViewer off, a Message with no payload to show opens in a viewer tab, for its properties',
+    async () => {
+      const { core, open } = await extension()
+
+      await withOwnViewer(false, () =>
+        withMqSource(core, async (source, mqweb) => {
+          mqweb.queues.find(({ name }) => name === 'ORDERS.DEAD')!.messages!.push({ id: 'empty-1', payload: '' })
+          await core.connect(source.id)
+          for (const id of ['dead-1', 'empty-1']) {
+            await open({ kind: 'message', sourceId: source.id, path: messagePathOf(queuePathOf('ORDERS.DEAD'), id), name: id, pinned: true })
+            await eventually(() => activeViewerTab(id), 5_000)
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+          }
+        })
+      )
     }
   ],
   [
