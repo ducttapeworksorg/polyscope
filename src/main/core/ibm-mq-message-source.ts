@@ -1,6 +1,6 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { messagePreviewLength, queueNameOf, queuePathOf, queuesPath, type MessageDetails, type QueueNode, type SourcePath } from '@shared/core-api'
+import { messagePreviewLength, queueNameOf, queuePathOf, queuesPath, type MessageDetails, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
 import { CoreError } from './core-error'
 import type { MessagePage, MessageSource, PeekedPage } from './message-source'
 import { networkAgents, type ClientCertificate, type NetworkSettings } from './network-agents'
@@ -16,8 +16,8 @@ const detailsAtOnce = 6
 const previewBytes = 4 * messagePreviewLength + 1024
 
 /**
- * How many Messages past a page's are listed to find any of those before it. Finding none, they've all been taken since,
- * unless more than this many have come in ahead of them: it isn't worth listing a queue of millions to tell.
+ * How many Messages past a page's are listed to find the last one before it. Not found, it's been taken since, unless more
+ * than this many have come in ahead of it: it isn't worth listing a queue of millions to tell.
  */
 const lookAhead = 1_000
 
@@ -99,7 +99,7 @@ function peekError(status: number, error: MqwebError | undefined, target: IbmMqT
   // Without the MQWebUser role, or MQ's authority to browse the queue.
   if (status === 403 && error?.msgId) return new CoreError('PEEK_NOT_PERMITTED', message)
   if (error?.msgId === 'MQWB0116E') return new CoreError('PEEK_UNSUPPORTED', message)
-  if (error?.msgId === 'MQWB0312E') return new CoreError('QUEUE_NOT_BROWSABLE', message)
+  if (error?.msgId === 'MQWB0312E') return new CoreError('QUEUE_NOT_PEEKABLE', message)
   if (error?.msgId === 'MQWB0037E') return new CoreError('NOT_FOUND', message)
   return answerError(status, error, target)
 }
@@ -136,20 +136,23 @@ function previewOf(payload: Buffer) {
 }
 
 /**
- * How many of the messages now `listed` have been shown already, or have come in ahead of one that has: those up to the
- * last one `shown`. Several may have the same ID, so each is matched only as many times as it was shown.
+ * How many of the messages now `listed` come before the next page: those up to the last one `shown` that's still there,
+ * and whether that's the very last one shown. Several may have the same ID, so one shown a third time is looked for as the
+ * third with its ID, or the last if there are fewer now.
  */
 function passedBy(shown: string[], listed: MqwebMessage[]) {
-  const left = new Map<string, number>()
-  for (const id of shown) left.set(id, (left.get(id) ?? 0) + 1)
-  let passed = 0
+  const places = new Map<string, number[]>()
   listed.forEach(({ messageId }, i) => {
-    const times = left.get(messageId) ?? 0
-    if (!times) return
-    left.set(messageId, times - 1)
-    passed = i + 1
+    const at = places.get(messageId)
+    if (at) at.push(i)
+    else places.set(messageId, [i])
   })
-  return passed
+  const last = shown.findLastIndex((id) => places.has(id))
+  if (last < 0) return { passed: 0, found: !shown.length }
+  const id = shown[last]!
+  const at = places.get(id)!
+  const times = shown.filter((other) => other === id).length
+  return { passed: at[Math.min(times, at.length) - 1]! + 1, found: last === shown.length - 1 && at.length >= times }
 }
 
 /** Whether a version of MQ, like `9.1.3.0`, is `major.minor.fix` or later. */
@@ -290,7 +293,7 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
     return name
   }
 
-  /** Where a Queue's Messages are browsed: its `messagelist`, and each `message`. */
+  /** Where a Queue's Messages are Peeked: its `messagelist`, and each `message`. */
   const messagingPath = async (name: string) => `${await messagingApiVersion()}/messaging/${qmgr}/queue/${encodeURIComponent(name)}`
 
   /** Fails if a queue, or the one an alias stands for, lets nothing read its messages: mqweb lists none then, saying nothing of it. */
@@ -306,7 +309,7 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
     const queue = await attributesOf(name)
     const stoodFor = queue?.type === 'alias' && queue.alias?.targetName ? await attributesOf(queue.alias.targetName) : undefined
     const disabled = [queue, stoodFor].find((one) => one?.general?.inhibitGet)
-    if (disabled) throw new CoreError('QUEUE_BROWSING_DISABLED', `${disabled.name} is GET(DISABLED)`)
+    if (disabled) throw new CoreError('QUEUE_PEEKING_DISABLED', `${disabled.name} is GET(DISABLED)`)
   }
 
   /**
@@ -322,12 +325,20 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
       const { messages: listed } = objectIn(await request(`${list}?limit=${limit}`), peekError) as { messages?: MqwebMessage[] }
       if (!Array.isArray(listed)) throw new CoreError('NOT_MQWEB', `No list of messages from ${host}`)
       if (!listed.length) await checkGetEnabled(name)
-      const passed = passedBy(shown, listed)
+      const { passed, found } = passedBy(shown, listed)
       const rest = listed.slice(passed)
       const whole = listed.length < limit || limit === maxLimit
-      const lost = shown.length > 0 && passed === 0 && limit < shown.length + count + lookAhead
+      const lost = !found && limit < shown.length + count + lookAhead
       if (!whole && (rest.length <= count || lost)) continue
-      const messages = rest.slice(0, count).map(({ messageId, format, correlationId }) => ({ id: messageId, ...(format?.trim() && { format: format.trim() }), ...(correlationId && { correlationId }) }))
+      const firstWith = new Map<string, number>()
+      listed.forEach(({ messageId }, i) => firstWith.has(messageId) || firstWith.set(messageId, i))
+      const messages = rest.slice(0, count).map(({ messageId, format, correlationId }, i): MessageSummary => ({
+        id: messageId,
+        ...(format?.trim() && { format: format.trim() }),
+        ...(correlationId && { correlationId }),
+        // Read by its ID, it would show the payload of the first Message with it.
+        ...(firstWith.get(messageId) !== passed + i && { details: { state: 'unreadable', message: 'An earlier Message has the same ID, and mqweb reads only the first' } })
+      }))
       return { messages, ...(rest.length > count && { cursor: JSON.stringify([...shown, ...messages.map(({ id }) => id)]) }) }
     }
   }
@@ -344,13 +355,16 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
   }
 
   const peekDetails = async (path: SourcePath, messageIds: string[]) => {
-    const queue = await messagingPath(queueAt(path))
+    const name = queueAt(path)
+    const queue = await messagingPath(name)
     const details: MessageDetails[] = []
     const waiting = messageIds.entries()
     const readOn = async () => {
       for (const [i, id] of waiting) details[i] = await detailsOf(queue, id)
     }
     await Promise.all(Array.from({ length: detailsAtOnce }, readOn))
+    // mqweb finds no message on a queue that's been disabled since either.
+    if (details.some(({ state }) => state === 'gone')) await checkGetEnabled(name)
     return details
   }
 

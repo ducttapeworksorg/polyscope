@@ -7,8 +7,8 @@ interface Props {
   queue: PeekedQueue
   /** Whether its Source is Connected, so Messages' details can be read. */
   connected: boolean
-  /** Reads the details of Messages listed without them, by ID; they come in a new `queue`. */
-  onDetailsNeeded(messageIds: string[]): void
+  /** Reads the details of Messages listed without them, by ID; they come in a new `queue`. Gives whether it could. */
+  onDetailsNeeded(messageIds: string[]): Promise<boolean>
 }
 
 /** The height of a row, and of the header, in pixels. */
@@ -31,7 +31,7 @@ export function MessageList({ queue, connected, onDetailsNeeded }: Props) {
   const { messages, peekedAt } = queue
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ top: 0, height: 0 })
-  // The Messages whose details have been asked for since the Queue was Peeked, whether or not they've come.
+  // The Messages whose details have been asked for since the Queue was Peeked, whether or not they've come; not those that failed.
   const asked = useRef({ peekedAt, ids: new Set<string>() })
 
   const measure = () => {
@@ -65,7 +65,10 @@ export function MessageList({ queue, connected, onDetailsNeeded }: Props) {
     const timer = setTimeout(() => {
       const wanted = needed()
       for (const id of wanted) ids.add(id)
-      onDetailsNeeded(wanted)
+      // Failed, say as the connection dropped, they're asked for again once it's back, or they're scrolled to.
+      void onDetailsNeeded(wanted).then((read) => {
+        if (!read) for (const id of wanted) ids.delete(id)
+      })
     }, settleTime)
     return () => clearTimeout(timer)
   }, [connected, peekedAt, messages, firstInView, endInView])

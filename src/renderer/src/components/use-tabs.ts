@@ -69,7 +69,13 @@ export function useTabs({ onSourcesChanged }: Options) {
   // The file asked for last; a slower read of one asked for earlier doesn't take over from it.
   const latestOpen = useRef<string | null>(null)
   // The fetch of a log tab's lines, or Peek of a Queue's Messages, asked for last, by tab key.
-  const latestLogFetch = useRef(new Map<string, object>())
+  const latestFetch = useRef(new Map<string, object>())
+  /** Notes a tab's fetch as its latest, giving whether it still is. */
+  const startFetch = (key: string) => {
+    const fetch = {}
+    latestFetch.current.set(key, fetch)
+    return () => latestFetch.current.get(key) === fetch
+  }
   const [opening, setOpening] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
   // Hands each Follow's new lines to the log view showing it; made once, as it's subscribed for good.
@@ -267,9 +273,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     const timestamps = (file.view === 'log' || file.view === 'logFailed') && file.timestamps
     const since = 'since' in options ? options.since : tab.since && sinceTimeOf(tab.since)
     // Only the latest fetch for a tab lands: picking 1K then 50K quickly must end on 50K, whichever answers first.
-    const request = {}
-    latestLogFetch.current.set(key, request)
-    const isLatest = () => latestLogFetch.current.get(key) === request
+    const isLatest = startFetch(key)
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
     const lines = shown === undefined ? {} : { lastNLines: shown }
@@ -304,9 +308,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (tab?.file.view !== 'messages') return
     const { path, firstNMessages: shown } = tab.file
     // Only the latest Peek for a tab lands, as with a log's lines.
-    const request = {}
-    latestLogFetch.current.set(key, request)
-    const isLatest = () => latestLogFetch.current.get(key) === request
+    const isLatest = startFetch(key)
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
     try {
@@ -341,10 +343,10 @@ export function useTabs({ onSourcesChanged }: Options) {
     }
   }
 
-  /** Reads the details of Messages a Queue's tab shows without them, by ID. */
+  /** Reads the details of Messages a Queue's tab shows without them, by ID; whether it could. */
   const loadMessageDetails = async (key: string, messageIds: string[]) => {
     const tab = findTab(workspace, key)
-    if (tab?.file.view !== 'messages') return
+    if (tab?.file.view !== 'messages') return false
     const { path } = tab.file
     try {
       for (let from = 0; from < messageIds.length; from += messageDetailsLimit) {
@@ -352,8 +354,10 @@ export function useTabs({ onSourcesChanged }: Options) {
         const details = await core.peekDetails(tab.source.id, path, ids)
         setWorkspace((ws) => addMessageDetails(ws, key, new Map(ids.map((id, i) => [id, details[i]!]))))
       }
+      return true
     } catch (error) {
       setOpenError(describeError(error))
+      return false
     }
   }
 

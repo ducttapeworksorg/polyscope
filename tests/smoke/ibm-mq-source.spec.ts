@@ -151,7 +151,7 @@ test('a Queue’s First N Messages is remembered for its Source', async () => {
   await expect(typed).toHaveValue('7')
 })
 
-test('a Queue says when it’s empty, its Messages can’t be read, or it can’t be browsed', async () => {
+test('a Queue says when it’s empty, its Messages can’t be read, or it can’t be Peeked', async () => {
   const window = await app.firstWindow()
   await openQueue(window, 'PAYMENTS.EMPTY')
   await expect(window.getByRole('tabpanel')).toContainText('This Queue is empty.')
@@ -162,5 +162,25 @@ test('a Queue says when it’s empty, its Messages can’t be read, or it can’
   await expect(message).toContainText('Payload can’t be read')
 
   await openQueue(window, 'PAYMENTS.OFF')
-  await expect(window.getByRole('alert').filter({ hasText: 'Queue' })).toContainText('Browsing is disabled on this Queue')
+  await expect(window.getByRole('alert').filter({ hasText: 'Queue' })).toContainText('getting Messages from it is disabled')
+})
+
+test('sizes and payloads that couldn’t be read are read once its Source is Connected again', async () => {
+  mqweb.queues.find(({ name }) => name === 'PAYMENTS.IN')!.messages = Array.from({ length: 300 }, (_, i) => payment(i + 1))
+  const window = await app.firstWindow()
+  await openQueue(window, 'PAYMENTS.IN')
+  const rows = window.getByRole('table', { name: 'Messages on PAYMENTS.IN' }).getByRole('row')
+  await expect(rows.nth(1)).toContainText('{"payment": 1}')
+
+  mqweb.failingMessaging = { status: 500, msgId: 'MQWB0009E', message: 'Could not query the queue manager.' }
+  await window.locator('.message-list').evaluate((element) => element.scrollTo(0, element.scrollHeight))
+  await expect(window.getByRole('alert').filter({ hasText: 'queue manager' })).toBeVisible()
+  await expect(rows.last()).not.toContainText('payment')
+
+  mqweb.failingMessaging = undefined
+  const source = window.getByRole('treeitem', { name: 'QM1', exact: true })
+  await source.hover()
+  await source.getByRole('button', { name: 'Disconnect' }).click()
+  await window.getByRole('button', { name: 'Reconnect' }).click()
+  await expect(rows.last()).toContainText('{"payment": 100}')
 })

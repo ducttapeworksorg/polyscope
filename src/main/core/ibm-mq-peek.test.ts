@@ -118,6 +118,30 @@ describe('Peeking an IBM MQ Queue', () => {
     expect(idsOf(await core.peekQueue(id, orders, { firstNMessages: 2 }))).toEqual(['urgent-0', 'urgent-1'])
   })
 
+  it('leaves out those that came in among the ones shown, as higher priorities do', async () => {
+    const high = Array.from({ length: 3 }, (_, i) => ({ id: `high-${i}`, payload: 'now' }))
+    const later = Array.from({ length: 60 }, (_, i) => ({ id: `later-${i}`, payload: 'now' }))
+    const { core, id, server } = await connected([...high, ...numbered(6)])
+    const first = await core.peekQueue(id, orders, { firstNMessages: 5 })
+
+    server.queues[0]!.messages = [...high, ...later, ...numbered(6)]
+    expect(idsOf(await core.peekQueue(id, orders, { firstNMessages: 5, cursor: first.cursor! }))).toEqual(idRange(3, 6))
+  })
+
+  it('goes on after the last one shown, though an earlier one was put back at the end', async () => {
+    const { core, id, server } = await connected(numbered(4))
+    const first = await core.peekQueue(id, orders, { firstNMessages: 2 })
+
+    server.queues[0]!.messages = [...numbered(3, 2), ...numbered(1)]
+    expect(idsOf(await core.peekQueue(id, orders, { firstNMessages: 2, cursor: first.cursor! }))).toEqual(['id-3', 'id-4'])
+  })
+
+  it('says the payload of a Message with an earlier one’s ID can’t be read, as mqweb would give the earlier one’s', async () => {
+    const { core, id } = await connected([{ id: 'same', payload: 'one' }, { id: 'same', payload: 'two' }, { id: 'other', payload: 'three' }])
+    const { messages } = await core.peekQueue(id, orders)
+    expect(messages.map(({ details }) => details?.state)).toEqual([undefined, 'unreadable', undefined])
+  })
+
   it('shows every Message once, though an application gave them all the same ID', async () => {
     const { core, id } = await connected(Array.from({ length: 5 }, () => ({ id: 'same', payload: 'x' })))
 
@@ -206,16 +230,22 @@ describe('the details of an IBM MQ Queue’s Messages', () => {
     ])
   })
 
+  it('say a Queue whose Messages can no longer be got can’t be Peeked, not that they’ve gone', async () => {
+    const { core, id, server } = await connected(numbered(2))
+    server.queues[0]!.inhibitGet = true
+    await expect(core.peekDetails(id, orders, ['id-1', 'id-2'])).rejects.toMatchObject({ code: 'QUEUE_PEEKING_DISABLED' })
+  })
+
   it('are told of many Messages in the order asked, but not of any number at once', async () => {
     const { core, id } = await connected(numbered(101))
     const details = await core.peekDetails(id, orders, idRange(1, 100))
     expect(details).toMatchObject(idRange(1, 100).map((_, i) => ({ preview: `order ${i + 1}` })))
-    await expect(core.peekDetails(id, orders, idRange(1, 101))).rejects.toMatchObject({ code: 'INVALID_MESSAGE_COUNT' })
+    await expect(core.peekDetails(id, orders, idRange(1, 101))).rejects.toMatchObject({ code: 'TOO_MANY_MESSAGES' })
   })
 })
 
 describe('a Queue that can’t be Peeked', () => {
-  const unbrowsable: TestMqwebOptions = {
+  const unpeekable: TestMqwebOptions = {
     queues: [
       { name: 'REMOTE', type: 'remote' },
       { name: 'MODEL', type: 'model' },
@@ -229,25 +259,25 @@ describe('a Queue that can’t be Peeked', () => {
   }
 
   it.each([
-    ['REMOTE', 'QUEUE_NOT_BROWSABLE'],
-    ['MODEL', 'QUEUE_NOT_BROWSABLE'],
-    ['REMOTE.ALIAS', 'QUEUE_NOT_BROWSABLE'],
-    ['TOPIC.ALIAS', 'QUEUE_NOT_BROWSABLE'],
-    ['NOGET', 'QUEUE_BROWSING_DISABLED'],
-    ['NOGET.ALIAS', 'QUEUE_BROWSING_DISABLED'],
-    ['ALIAS.NOGET', 'QUEUE_BROWSING_DISABLED'],
+    ['REMOTE', 'QUEUE_NOT_PEEKABLE'],
+    ['MODEL', 'QUEUE_NOT_PEEKABLE'],
+    ['REMOTE.ALIAS', 'QUEUE_NOT_PEEKABLE'],
+    ['TOPIC.ALIAS', 'QUEUE_NOT_PEEKABLE'],
+    ['NOGET', 'QUEUE_PEEKING_DISABLED'],
+    ['NOGET.ALIAS', 'QUEUE_PEEKING_DISABLED'],
+    ['ALIAS.NOGET', 'QUEUE_PEEKING_DISABLED'],
     ['NO.SUCH.QUEUE', 'NOT_FOUND']
   ])('says why: %s, %s', async (name, code) => {
-    const { core, id } = await connected([], unbrowsable)
+    const { core, id } = await connected([], unpeekable)
     await expect(core.peekQueue(id, queuePathOf(name))).rejects.toMatchObject({ code })
     expect(await core.connectionState(id)).toEqual({ state: 'connected' })
   })
 
-  it('says so when browsing is disabled between its pages', async () => {
+  it('says so when getting from it is disabled between its pages', async () => {
     const { core, id, server } = await connected(numbered(4))
     const first = await core.peekQueue(id, orders, { firstNMessages: 2 })
     server.queues[0]!.inhibitGet = true
-    await expect(core.peekQueue(id, orders, { firstNMessages: 2, cursor: first.cursor! })).rejects.toMatchObject({ code: 'QUEUE_BROWSING_DISABLED' })
+    await expect(core.peekQueue(id, orders, { firstNMessages: 2, cursor: first.cursor! })).rejects.toMatchObject({ code: 'QUEUE_PEEKING_DISABLED' })
   })
 
   it.each([
@@ -337,11 +367,11 @@ describe.skipIf(!testMqBroker)('Peeking on the test broker', { timeout: 20_000 }
   })
 
   it.each([
-    ['ORDERS.NOGET', 'QUEUE_BROWSING_DISABLED'],
-    ['ORDERS.NOGET.ALIAS', 'QUEUE_BROWSING_DISABLED'],
-    ['ORDERS.REMOTE', 'QUEUE_NOT_BROWSABLE'],
-    ['ORDERS.MODEL', 'QUEUE_NOT_BROWSABLE'],
-    ['ORDERS.TOPIC.ALIAS', 'QUEUE_NOT_BROWSABLE'],
+    ['ORDERS.NOGET', 'QUEUE_PEEKING_DISABLED'],
+    ['ORDERS.NOGET.ALIAS', 'QUEUE_PEEKING_DISABLED'],
+    ['ORDERS.REMOTE', 'QUEUE_NOT_PEEKABLE'],
+    ['ORDERS.MODEL', 'QUEUE_NOT_PEEKABLE'],
+    ['ORDERS.TOPIC.ALIAS', 'QUEUE_NOT_PEEKABLE'],
     ['orders/in%1', 'PEEK_NOT_PERMITTED']
   ])('says why %s can’t be Peeked: %s', async (name, code) => {
     const { core, id } = await broker()
