@@ -168,13 +168,18 @@ export function createSolaceMessageSource({ queues, messaging: signIn, client }:
   const listed = 'semp' in queues ? createSempQueues(queues.semp, pageSize) : namedQueues(queues.named)
   const messaging = signIn && createSolaceMessaging(signIn, client.load)
 
-  /** The name of the Queue at `path`, and what Peeks it; or fails saying what that would take. */
+  /** What Peeks its Queues, or fails saying what that would take. */
+  const needMessaging = () => {
+    if (!client.isSet()) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'Settings names no solclientjs')
+    if (!messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'The Source has no messaging address to Peek at')
+    return messaging
+  }
+
+  /** The name of the Queue at `path`, and what Peeks it. */
   const peekable = (path: SourcePath) => {
     const name = queueNameOf(path)
     if (name === undefined) throw new CoreError('NOT_A_QUEUE', `Not a Queue: ${path}`)
-    if (!client.isSet()) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'Settings names no solclientjs')
-    if (!messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'The Source has no client username to Peek with')
-    return { name, messaging }
+    return { name, messaging: needMessaging() }
   }
 
   return {
@@ -189,9 +194,7 @@ export function createSolaceMessageSource({ queues, messaging: signIn, client }:
     async checkAccess({ whole = false } = {}) {
       await listed.check()
       if ('semp' in queues && !(whole && messaging && client.isSet())) return
-      if (!client.isSet()) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'Settings names no solclientjs')
-      if (!messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'The Source has no client username to Peek with')
-      await messaging.signIn()
+      await needMessaging().signIn()
     },
 
     listPage: createQueueTree(listed.readQueues, pageSize),

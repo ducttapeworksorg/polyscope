@@ -39,6 +39,10 @@ export interface TestSolaceState {
   slowness?: number
   /** Ends the session as a Queue is next browsed, as a broker restarting does. */
   dropping?: boolean
+  /** How many times it's too slow to answer a round trip. */
+  timeouts?: number
+  /** Set when the client username's profile doesn't let it receive guaranteed Messages. */
+  directOnly?: boolean
 }
 
 /** The client username, and its password, that the stand-in's broker knows. */
@@ -84,6 +88,7 @@ class Browser extends EventEmitter {
   constructor(session, { queueDescriptor }) { super(); this.session = session; this.queue = queueDescriptor.name }
   connect() {
     const broker = read()
+    if (broker.directOnly) throw Object.assign(new Error('Consumer is not supported by the broker for this client'), { subcode: 2 })
     if (broker.dropping) {
       writeFileSync(join(__dirname, 'broker.json'), JSON.stringify({ ...broker, dropping: false }))
       return void setImmediate(() => this.session.emit(SessionEventCode.DOWN_ERROR, { infoStr: 'Connection reset by the broker', errorSubcode: 25 }))
@@ -113,7 +118,13 @@ class Session extends EventEmitter {
     if (rest.authenticationScheme === 'basic' && (userName !== 'reader' || password !== 'passw0rd')) return void refuse('Unauthorized', 13)
     this.send(() => this.emit(SessionEventCode.UP_NOTICE, {}))
   }
-  updateProperty(property, value, timeout, correlationKey) { this.send(() => this.emit(SessionEventCode.PROPERTY_UPDATE_OK, { correlationKey })) }
+  updateProperty(property, value, timeout, correlationKey) {
+    const { timeouts = 0, ...broker } = read()
+    if (!timeouts) return void this.send(() => this.emit(SessionEventCode.PROPERTY_UPDATE_OK, { correlationKey }))
+    writeFileSync(join(__dirname, 'broker.json'), JSON.stringify({ ...broker, timeouts: timeouts - 1 }))
+    // The real one doesn't say which question went unanswered.
+    this.send(() => this.emit(SessionEventCode.PROPERTY_UPDATE_ERROR, { correlationKey: null, errorSubcode: 4, infoStr: 'Update property timeout' }))
+  }
   createQueueBrowser(properties) { return new Browser(this, properties) }
   createMessageConsumer() { note('taken', 'createMessageConsumer'); return new EventEmitter() }
   disconnect() { setImmediate(() => this.emit(SessionEventCode.DISCONNECTED, {})) }

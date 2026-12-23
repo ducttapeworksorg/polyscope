@@ -1,17 +1,18 @@
 #!/bin/sh
-# Starts the Solace PubSub+ Standard image with SEMP on 127.0.0.1:18080 and messaging on 127.0.0.1:15555, seeded with the
-# Queues the tests expect, and
-# prints the settings the tests take as NAME=value lines, once SEMP answers (20 to 60 s). Starting it accepts Solace's
+# Starts the Solace PubSub+ Standard image with SEMP on 127.0.0.1:18080 and messaging on 127.0.0.1:15555, and over TLS,
+# once a test gives it a certificate, on 127.0.0.1:15443; seeded with the Queues the tests expect. It prints the settings the tests take as NAME=value lines, once SEMP answers (20 to 60 s). Starting it accepts Solace's
 # licence for the Standard edition. `broker.sh --down` removes the container.
 #
 # The tests sign in as `viewer`, a management user who may only read the Message VPN `default`; and as `outsider`, one with
-# access to no Message VPN. Both have the password it prints, as do two client usernames, which SEMP doesn't know: `app`,
-# which owns the Queues, and `reader`, which may only browse them, but for `secret.in`, which it may not even do that to.
+# access to no Message VPN. Both have the password it prints, as do three client usernames, which SEMP doesn't know: `app`,
+# which owns the Queues; `reader`, which may only browse them, but for `secret.in`, which it may not even do that to; and
+# `direct`, whose client profile doesn't let it receive guaranteed Messages, which those on a Queue are.
 set -eu
 
 name=polyscope-solace
 port="${POLYSCOPE_TEST_SOLACE_PORT:-18080}"
 messaging_port="${POLYSCOPE_TEST_SOLACE_MESSAGING_PORT:-15555}"
+messaging_tls_port="${POLYSCOPE_TEST_SOLACE_MESSAGING_TLS_PORT:-15443}"
 # Pinned by digest (10.26), so an image replaced upstream fails instead of running unseen.
 image="${POLYSCOPE_TEST_SOLACE_IMAGE:-solace/solace-pubsub-standard@sha256:ba6557474239638d85e619935fe4deeed3ddf6715d667191632585b8826da16e}"
 # A password for a throwaway container only this machine reaches, not a secret.
@@ -22,7 +23,7 @@ docker rm -f "$name" > /dev/null 2>&1 || true
 
 # It refuses to start with a lower limit of open files than this. (Under rootless podman, it also needs --user 1001:0.)
 docker run -d --name "$name" --shm-size=1g --ulimit core=-1 --ulimit nofile=2448:524288 -p "127.0.0.1:$port:8080" \
-  -p "127.0.0.1:$messaging_port:55555" \
+  -p "127.0.0.1:$messaging_port:55555" -p "127.0.0.1:$messaging_tls_port:55443" \
   -e username_admin_globalaccesslevel=admin -e "username_admin_password=$password" -e system_scaling_maxconnectioncount=100 \
   "$image" > /dev/null
 
@@ -59,6 +60,8 @@ queue() { config POST /queues "{\"queueName\":\"$1\",\"owner\":\"app\",\"permiss
 config PATCH '' '{"authenticationBasicType":"internal"}'
 config POST /clientUsernames "{\"clientUsername\":\"app\",\"password\":\"$password\",\"enabled\":true}"
 config POST /clientUsernames "{\"clientUsername\":\"reader\",\"password\":\"$password\",\"enabled\":true}"
+config POST /clientProfiles '{"clientProfileName":"direct","allowGuaranteedMsgReceiveEnabled":false}'
+config POST /clientUsernames "{\"clientUsername\":\"direct\",\"password\":\"$password\",\"clientProfileName\":\"direct\",\"enabled\":true}"
 queue '#DEAD_MSG_QUEUE'
 # There not to be listed, being the broker's own by its name.
 queue '#internal/audit'
@@ -108,4 +111,5 @@ put orders.mixed '{"order":7}' application/json
 
 echo "POLYSCOPE_TEST_SOLACE_URL=$url"
 echo "POLYSCOPE_TEST_SOLACE_MESSAGING=tcp://127.0.0.1:$messaging_port"
+echo "POLYSCOPE_TEST_SOLACE_MESSAGING_TLS=tcps://127.0.0.1:$messaging_tls_port"
 echo "POLYSCOPE_TEST_SOLACE_PASSWORD=$password"

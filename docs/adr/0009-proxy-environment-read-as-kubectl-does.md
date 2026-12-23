@@ -4,6 +4,8 @@ When a Source has no Proxy of its own, every Source Type reads the proxy environ
 
 ## Consequences
 
+A Solace Source's messaging address is the one exception: Solace's own client (ADR 0013) makes that connection and can't use a proxy, so it's always direct, whatever the environment or the Source's Proxy says. SEMP requests go by the rules above.
+
 S3-compatible Storage, Azure Blob Storage and CloudWatch Logs requests go out through agents that choose for each request, as the environment is when it's made, between a direct agent and one for the proxy it names. A plain http request through a proxy is rewritten to ask for its full URL, as Node does for an agent with a proxy of its own. A Source's own Proxy still takes every request, with no `NO_PROXY` and no loopback exemption, as kubeconfig's `proxy-url` does.
 
 Azure's own token requests, signing in through Azure CLI auth, go through the same agents: `DefaultAzureCredential` is given an HTTP client that sets each request's agent by its scheme, after the Azure SDK's proxy policy has chosen one, so that policy, which reads `ALL_PROXY` and knows nothing of the Source's Proxy and CA bundle, never decides (#105). The SDK's `agent` option can't do it: it's one agent for every request, and managed identity endpoints are `http` while Microsoft Entra ID is `https`.
