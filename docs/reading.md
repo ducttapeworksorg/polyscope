@@ -136,6 +136,7 @@ Open **Settings** with the gear at the top of the sidebar, or <kbd>Ctrl</kbd>+<k
 | Local cache size | 2048 MB | The Large File cache. The least recently used files are removed beyond this. |
 | Default "Last N lines" | 10,000 | How many lines a log fetches and keeps, unless you choose another number. |
 | Default "First N Messages" | 100 | How many Messages opening a Queue shows, and **Load more** adds, unless you choose another number. |
+| Solace client (solclientjs) | None | The folder of the `solclientjs` you installed, for opening Solace Queues. See [Getting `solclientjs`](sources.md#getting-solclientjs). |
 
 **Settings** is also where you manage Environments, check for updates, and copy diagnostics for a bug report.
 

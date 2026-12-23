@@ -35,6 +35,11 @@ export function createVsCodeSecretStore(storage: Pick<SecretStorage, 'get' | 'st
         if (saved !== undefined) await storage.store(keyOf(toSourceId), saved)
       }),
 
-    remove: (sourceId) => change(async () => storage.delete(keyOf(sourceId)))
+    remove: (sourceId, name) =>
+      change(async () => {
+        const { [name ?? '']: _, ...rest } = (name !== undefined && (await read(sourceId))) || {}
+        if (Object.keys(rest).length) await storage.store(keyOf(sourceId), JSON.stringify(rest))
+        else await storage.delete(keyOf(sourceId))
+      })
   }
 }

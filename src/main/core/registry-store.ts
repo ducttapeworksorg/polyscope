@@ -9,12 +9,16 @@ import {
   type KubernetesLogsSourceInfo,
   type LocalSourceInfo,
   type S3SourceInfo,
+  type SolaceMessagingInfo,
   type SolaceSourceInfo,
   type SourceTypeId,
   type SshFilesSourceInfo,
   type SystemdJournalSourceInfo
 } from '@shared/core-api'
 import { jsonFileWriter, readJsonFile } from './json-file'
+
+/** How a Solace Source signs in to Peek, as saved. */
+export type SavedSolaceMessaging = Omit<SolaceMessagingInfo, 'passwordSet' | 'passphraseSet'>
 
 /** A Source as saved: what the core API hands out, less what it works out on the way (like whether a secret is set). */
 export type SavedSource =
@@ -28,7 +32,7 @@ export type SavedSource =
   | Omit<CloudWatchLogsSourceInfo, 'secretKeySet'>
   | SystemdJournalSourceInfo
   | Omit<IbmMqSourceInfo, 'passwordSet' | 'passphraseSet'>
-  | Omit<SolaceSourceInfo, 'passwordSet' | 'passphraseSet'>
+  | (Omit<SolaceSourceInfo, 'passwordSet' | 'passphraseSet' | 'messaging'> & { messaging?: SavedSolaceMessaging })
 
 /** Everything the user configured about their Sources, as saved between launches. */
 export interface Registry {

@@ -288,14 +288,41 @@ export interface NewIbmMqSource extends NewMessageSource {
   queueManager: string
 }
 
+/** How a Solace Source knows its Queues: `semp` lists them, with their depths, and `named` are those the user names, with none. */
+export type SolaceQueueList = 'semp' | 'named'
+
+/** How a Solace Source signs in to its Message VPN to Peek: as a client username, as applications do, with the user's `solclientjs`. */
+export interface NewSolaceMessaging {
+  /** The broker's messaging address, e.g. `tcps://solace.internal:55443`; tcps is assumed without a scheme. */
+  host: string
+  /** `password` unless given. */
+  auth?: BrokerAuth
+  /** The client username, needed when signing in with a password, ignored otherwise. */
+  user?: string
+  /** Kept as the Source's own `password` is. */
+  password?: string
+  /** As the Source's own `certFile` is. */
+  certFile?: string
+  keyFile?: string
+  /** Kept as the Source's own `passphrase` is. */
+  passphrase?: string
+}
+
 /**
  * Its `host` is the address the broker serves SEMP at, and its user a management one, not a client username: the path of
- * SEMP (`/SEMP/…`) is dropped, but one before it, as a reverse proxy may add, is kept.
+ * SEMP (`/SEMP/…`) is dropped, but one before it, as a reverse proxy may add, is kept. They're ignored, as is how it signs
+ * in there, when its Queues are named.
  */
 export interface NewSolaceSource extends NewMessageSource {
   type: 'solace'
   /** The one Message VPN whose Queues the Source shows, e.g. `default`. */
   messageVpn: string
+  /** `semp` unless given. */
+  queueList?: SolaceQueueList
+  /** The names of its Queues, when it's the user who names them, needed then. */
+  queueNames?: string[]
+  /** How it Peeks its Queues; left out, it only lists them. Needed when the user names them. */
+  messaging?: NewSolaceMessaging
 }
 
 /** The kinds of Workload a Kubernetes Files Source can browse: those whose pods run for good. */
@@ -530,9 +557,26 @@ export interface IbmMqSourceInfo extends MessageSourceInfo {
   queueManager: string
 }
 
+/** How a Solace Source signs in to Peek, normalised as its other settings are. */
+export interface SolaceMessagingInfo {
+  /** A URL with its scheme and port. */
+  host: string
+  auth: BrokerAuth
+  user: string
+  passwordSet: boolean
+  certFile: string
+  keyFile: string
+  passphraseSet: boolean
+}
+
 export interface SolaceSourceInfo extends MessageSourceInfo {
   type: 'solace'
   messageVpn: string
+  queueList: SolaceQueueList
+  /** Each once, in the order given; empty unless `queueList` is `named`. */
+  queueNames: string[]
+  /** Left out when it can't Peek. */
+  messaging?: SolaceMessagingInfo
 }
 
 export interface KubernetesFilesSourceInfo extends SourceIdentity {
@@ -895,7 +939,7 @@ export interface MessageCapabilities {
   follow: boolean
   /** It tells how many Messages are waiting on its Queues. */
   queueDepth: boolean
-  /** Its Messages tell when they were put on their Queue. */
+  /** Its Messages tell when they were put on their Queue, or sent to it, if whoever sent them said. */
   messageTime: boolean
 }
 
@@ -964,7 +1008,7 @@ export interface MessageSummary {
   correlationId?: string
   /** What the broker calls its payload's format, e.g. MQ's `MQSTR`; left out when it doesn't say. */
   format?: string
-  /** Milliseconds since the epoch at which it was put on the Queue; only from a Source Type whose Messages tell. */
+  /** Milliseconds since the epoch at which it was sent, or put on the Queue; left out when it doesn't say. */
   time?: number
   /** Its size and payload preview; left out when its Source Type tells them only when asked (see peekDetails). */
   details?: MessageDetails
@@ -996,6 +1040,8 @@ export interface UserProperty {
 /** What a Message says beside its payload. Whatever its broker doesn't tell is left out, never made up. */
 export interface MessageProperties {
   id: string
+  /** The ID the application gave it, on a broker that gives it one of its own too. */
+  applicationMessageId?: string
   /** What the application says it answers or belongs with. */
   correlationId?: string
   /** Where an answer to it is wanted, e.g. MQ's `REPLIES@QM1`. */
@@ -1008,7 +1054,7 @@ export interface MessageProperties {
   persistent?: boolean
   /** How many times it was delivered, or got, and came back: MQ's backout count, Solace's redelivery count. */
   redeliveryCount?: number
-  /** Milliseconds since the epoch at which it was put on the Queue; only from a Source Type whose Messages tell. */
+  /** Milliseconds since the epoch at which it was sent, or put on the Queue; left out when it doesn't say. */
   time?: number
   /** What the broker calls its payload's format, e.g. MQ's `MQSTR`. */
   format?: string
@@ -1595,8 +1641,30 @@ export type CoreErrorCode =
   | 'NOT_SEMP'
   /** A Solace management user who signed in, but may not read the Message VPN; the message is SEMP's. */
   | 'SEMP_ACCESS_REQUIRED'
-  /** Peeking a Solace Queue, which takes Solace's messaging client. */
+  /** Peeking a Solace Queue without a path to Solace's messaging client in Settings. */
   | 'SOLACE_CLIENT_REQUIRED'
+  /** No `solclientjs` at the path in Settings; the message is the path. */
+  | 'SOLACE_CLIENT_NOT_FOUND'
+  /** Something at the path in Settings that isn't `solclientjs`; the message says what. */
+  | 'SOLACE_CLIENT_WRONG'
+  /** A `solclientjs` of a version Polyscope doesn't support; the message says which. */
+  | 'SOLACE_CLIENT_UNSUPPORTED'
+  /** A Solace Source with neither a SEMP login nor a `solclientjs` in Settings: it could do nothing. */
+  | 'SOLACE_ACCESS_REQUIRED'
+  /** A Solace Source whose Queues the user names, without any. */
+  | 'QUEUE_NAMES_REQUIRED'
+  /** Peeking with a Solace Source that has no client username to sign in with. */
+  | 'SOLACE_MESSAGING_REQUIRED'
+  /** A messaging address that isn't one. */
+  | 'INVALID_MESSAGING_HOST'
+  /** A Solace client username, or its password or certificate, that the broker refused. */
+  | 'SOLACE_SIGN_IN_REFUSED'
+  /** A server that answered, but doesn't speak Solace's messaging protocol. */
+  | 'NOT_SOLACE_MESSAGING'
+  /** A Solace client username that may not browse a Queue. */
+  | 'SOLACE_PEEK_NOT_PERMITTED'
+  /** A partitioned Solace queue, which can't be browsed. */
+  | 'SOLACE_QUEUE_PARTITIONED'
   /** A Queue whose Messages can't be Peeked for what it is, like MQ's remote and model queues. */
   | 'QUEUE_NOT_PEEKABLE'
   /** A Queue set to let nothing read its Messages, like an MQ queue with GET(DISABLED). */

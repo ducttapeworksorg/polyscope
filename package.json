@@ -15,7 +15,7 @@
   "desktopName": "com.ducttapeworks.polyscope.desktop",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && node scripts/check-bundles.mts out",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.extension.json",
     "test": "vitest run",
@@ -55,6 +55,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "reflect-metadata": "^0.2.2",
+    "solclientjs": "^10.18.4",
     "ssh2": "^1.17.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",

@@ -26,6 +26,8 @@ S3-compatible Storage, Azure Blob Storage, CloudWatch Logs, IBM MQ and Solace Pu
 - `ALL_PROXY` is ignored.
 - A managed identity's endpoint, for [Azure CLI sign-in](#azure-blob-storage), is always reached directly: Azure's instance metadata service (`169.254.169.254`) and wherever `IDENTITY_ENDPOINT` or `MSI_ENDPOINT` point.
 
+The messaging address of a Solace PubSub+ Source is always reached directly.
+
 The choice is made for each request, by its host and as the variables are then. A Source's own **Proxy** takes every request instead, `NO_PROXY` or not. Docker Logs, SSH Files and the systemd Journal don't use a proxy.
 
 ## Local Filesystem
@@ -408,35 +410,75 @@ Some things can't be shown:
 
 ## Solace PubSub+
 
-The Queues of one Message VPN, each with how many Messages are waiting on it. Polyscope reads them through **SEMP**, the broker's management API, so there's no Solace client to install. It never publishes, takes, moves or deletes a Message, and changes nothing on the broker.
+The Queues of one Message VPN, and the Messages on them. Polyscope lists Queues, each with how many Messages are waiting on it, through **SEMP**, the broker's management API, and opens them with Solace's own messaging client, **`solclientjs`**, which you install. It only ever **Peeks**: it never publishes, takes, acknowledges, moves or deletes a Message, and leaves nothing on the broker once it disconnects.
 
-Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so.
+A Source can have either of the two, or both:
+
+| | Lists Queues | Shows depths | Opens Messages |
+| --- | --- | --- | --- |
+| A SEMP login alone | Yes | Yes | No |
+| `solclientjs` and a client username alone | Those you name | No | Yes |
+| Both | Yes | Yes | Yes |
+
+With neither, there's nothing a Source could do, and Polyscope won't add it.
+
+### Getting `solclientjs`
+
+Solace's licence doesn't let Polyscope include its client, so you install a copy, with [Node.js](https://nodejs.org)'s `npm`:
+
+1. In a folder of its own, say `solace` in your home folder, run `npm i solclientjs@10`. Installing it is subject to Solace's licence.
+2. In Polyscope's **Settings**, under **Messages**, set **Solace client (solclientjs)** to that folder. The package's own folder, `node_modules/solclientjs`, works too.
+
+Polyscope checks that what's there says it's `solclientjs`, and version 10, before running any of it, and then that it behaves as it. That catches a wrong folder, not a package made to deceive: Polyscope runs the code there, so point it only at a copy you trust. After updating the copy, restart Polyscope.
+
+Under Remote-SSH, WSL and Dev Containers, the VS Code extension runs on the remote machine, so install it there.
 
 ### What to ask your Solace administrator for
 
-- **The broker's SEMP address.** It's the address PubSub+ Manager opens at. A software broker serves it on port 1943 (`https`) or 8080 (`http`) unless that's been changed; for PubSub+ Cloud, it's with the service's management connection details.
-- **A management user with read-only access to the Message VPN.** That's a login for PubSub+ Manager and SEMP, with the VPN access level `read-only`; it needs no global access. A **client username**, which applications connect with, isn't one: SEMP refuses it as a wrong password.
+- **To list Queues, the broker's SEMP address.** It's the address PubSub+ Manager opens at. A software broker serves it on port 1943 (`https`) or 8080 (`http`) unless that's been changed; for PubSub+ Cloud, it's with the service's management connection details.
+- **And a management user with read-only access to the Message VPN.** That's a login for PubSub+ Manager and SEMP, with the VPN access level `read-only`; it needs no global access. A **client username**, which applications connect with, isn't one: SEMP refuses it as a wrong password.
+- **To open Messages, the broker's messaging address.** It's where applications connect: on port 55443 over TLS (`tcps`) or 55555 without (`tcp`), unless that's been changed.
+- **And a client username with `read-only` permission on the Queues.** That lets it browse them, and not take a Message, which is all Polyscope needs.
 
 ### Settings
 
-- **SEMP URL**: like `https://solace.internal:1943`; `https` is assumed. An address copied from PubSub+ Manager works, and the path from `/SEMP` on is dropped.
 - **Message VPN**: its name, like `default`, capitals and all.
+- **Queues**:
+  - **List through SEMP**: every Queue, with how many Messages are waiting on it.
+  - **Name them**: for when you have no SEMP login. Put the **Queue names** one to a line, capitals and all. They show no depth, as there's no telling it, and a name that's wrong is only found out when you open it.
+- **SEMP URL**, when Queues are listed through it: like `https://solace.internal:1943`; `https` is assumed. An address copied from PubSub+ Manager works, and the path from `/SEMP` on is dropped.
 - **Sign in with**:
   - **Password**: the management **User** and **Password**. The password is stored encrypted.
-  - **Client certificate**: a **Certificate file**, PEM or PKCS #12 (`.p12`, `.pfx`), which the broker is set up to map to a management user. A PEM certificate's **Private key file** can be left blank if the key is in the same file. A **Passphrase**, for an encrypted key or a PKCS #12 file, is stored encrypted; the files are read from where they are each time the Source connects.
-- **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own.
+  - **Client certificate**: a **Certificate file**, PEM or PKCS #12 (`.p12`, `.pfx`), which the broker is set up to map to a user. A PEM certificate's **Private key file** can be left blank if the key is in the same file. A **Passphrase**, for an encrypted key or a PKCS #12 file, is stored encrypted; the files are read from where they are each time the Source connects.
+- **Peeking**, how it opens Queues. With a SEMP login, leave its address blank to only list them.
+  - **Messaging address**: like `tcps://solace.internal:55443`; `tcps`, and the usual port, are assumed. `wss` and `ws` addresses work too.
+  - **Sign in with**: a **Client username** and **Client password**, or a client certificate, as for SEMP.
+- **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own, for both addresses.
 - **Verify TLS certificates**: turn it off only when you must. The Source shows a **TLS** warning while it's off.
-- **Proxy**: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply.
+- **Proxy**, for SEMP alone: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply. `solclientjs` can't use a proxy, so the messaging address is always reached directly.
 
-A new Source is named after its Message VPN. **Test connection** looks the Message VPN up and asks for its Queues, and says which step failed: the broker couldn't be reached, something else answered at that address, its certificate isn't trusted, the user or password was refused, the user signed in but may not read the Message VPN, or there's no such Message VPN.
+A new Source is named after its Message VPN. **Test connection** checks both ways in, those that are filled in, and says which step failed: the broker couldn't be reached, something else answered at that address, its certificate isn't trusted, the user or password was refused, the user signed in but may not read the Message VPN, or there's no such Message VPN. Until Settings has `solclientjs`, only SEMP is checked. A Source with a SEMP login still connects, and lists its Queues, when it can't sign in to open them; opening one says why.
 
 ### The tree
 
-**Queues** lists the Message VPN's queues by name, a hundred at a time, with **Load more…** for the rest. The number at the end of a row is how many Messages are waiting.
+**Queues** lists the Message VPN's queues by name, a hundred at a time, with **Load more…** for the rest, or those you named. The number at the end of a row is how many Messages are waiting.
 
-Dead-letter Queues, which Solace calls dead message queues, are marked **Dead-letter**: any queue that another names as its dead message queue, and `#DEAD_MSG_QUEUE`, the one queues use unless they name another. Temporary queues, and the broker's own whose names start with `#`, are hidden, but for `#DEAD_MSG_QUEUE`.
+Dead-letter Queues, which Solace calls dead message queues, are marked **Dead-letter**: any queue that another names as its dead message queue, and `#DEAD_MSG_QUEUE`, the one queues use unless they name another. Among Queues you named, only that last is known for one. Temporary queues, and the broker's own whose names start with `#`, are hidden, but for `#DEAD_MSG_QUEUE`.
 
 Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again.
+
+### Messages
+
+Opening a Queue lists its Messages in the order the broker would deliver them, and opening one shows its properties above its payload, as [IBM MQ's](#ibm-mq) do. Binary payloads show as hex.
+
+What Solace makes different:
+
+- **A Message's ID** is the one the broker gave it (its replication group message ID), which no other has. The one an application gave it, if any, shows as **Application message ID**.
+- **The time** is when its publisher says it was sent. Solace's client isn't told when the broker got it, so Messages from publishers that don't say show none.
+- **Redelivered** is a number only on a queue set to count deliveries. On others, a Message that has come back shows none.
+- **A Queue is always read from its start**, as Solace has no way to browse from a place in it. Loading more, or opening a Message, far down a long Queue takes as long as reading it to there.
+- **Partitioned queues** can't be browsed.
+- **Map and stream Messages** show the bytes they're sent as, in hex.
 
 ## Environments
 

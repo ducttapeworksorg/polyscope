@@ -18,6 +18,8 @@ export interface Settings {
   defaultLastNLines: number
   /** How many Messages Peeking a Queue shows at first, and Load more adds, unless its Source remembers another number. */
   defaultFirstNMessages: number
+  /** The folder of the `solclientjs` the user installed, or the one `npm i` was run in, for Peeking Solace Queues; blank for none. */
+  solclientjsPath: string
   theme: Theme
   /** Whether tree rows show their size and modified time; toggled from the sidebar. */
   showTreeDetails: boolean
@@ -27,7 +29,7 @@ export interface Settings {
   collapsedSourceGroups: SourceTypeId[]
 }
 
-export type NumberSetting = Exclude<keyof Settings, 'theme' | 'showTreeDetails' | 'showMinimap' | 'collapsedSourceGroups'>
+export type NumberSetting = Exclude<keyof Settings, 'solclientjsPath' | 'theme' | 'showTreeDetails' | 'showMinimap' | 'collapsedSourceGroups'>
 
 /** The limits measured in bytes, which have to agree with one another. */
 export const sizeSettings = ['largeFileThreshold', 'openAnywayLimit', 'cacheSizeCap'] as const satisfies NumberSetting[]
@@ -42,6 +44,7 @@ export const defaultSettings: Readonly<Settings> = {
   cacheSizeCap: 2048 * MB,
   defaultLastNLines: 10_000,
   defaultFirstNMessages: 100,
+  solclientjsPath: '',
   theme: 'dark',
   showTreeDetails: true,
   showMinimap: true,
@@ -50,6 +53,7 @@ export const defaultSettings: Readonly<Settings> = {
 
 export type SettingProblem =
   | 'notPositiveWholeNumber'
+  | 'notAFolderPath'
   | 'notATheme'
   | 'notTrueOrFalse'
   | 'notSourceTypes'
@@ -71,12 +75,16 @@ export function pickSettings(record: Record<string, unknown>): Partial<Settings>
   return Object.fromEntries(Object.keys(defaultSettings).filter((key) => key in record).map((key) => [key, record[key]]))
 }
 
+/** Whether a value is a folder's absolute path, on this or another platform, or blank. */
+const isFolderPathOrBlank = (value: unknown) => typeof value === 'string' && (!value.trim() || /^([/\\]|[a-z]:[/\\])/i.test(value.trim()))
+
 /** What's wrong with each setting, if anything; an empty object means the settings are valid. */
 export function settingProblems(settings: Settings): SettingProblems {
   const problems: SettingProblems = {}
   for (const key of numberSettings) {
     if (!isPositiveWholeNumber(settings[key])) problems[key] = 'notPositiveWholeNumber'
   }
+  if (!isFolderPathOrBlank(settings.solclientjsPath)) problems.solclientjsPath = 'notAFolderPath'
   if (!themes.includes(settings.theme)) problems.theme = 'notATheme'
   if (typeof settings.showTreeDetails !== 'boolean') problems.showTreeDetails = 'notTrueOrFalse'
   if (typeof settings.showMinimap !== 'boolean') problems.showMinimap = 'notTrueOrFalse'

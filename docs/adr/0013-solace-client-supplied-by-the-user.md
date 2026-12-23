@@ -4,4 +4,4 @@ Peeking a Solace Queue's payloads and Following a topic need Solace's JavaScript
 
 ## Consequences
 
-Without a `solclientjs`, a Solace Message Source can list Queues and depths through SEMP but can't open a Message or Follow a Topic Subscription, and says what to install; without either, it can't be added. Polyscope loads code it didn't ship, so it checks it's `solclientjs` and which version before using it, and the docs say how to get it. If Solace grants bundling terms, the user-supplied copy becomes an override.
+Without a `solclientjs`, a Solace Message Source can list Queues and depths through SEMP but can't open a Message or Follow a Topic Subscription, and says what to install; without either, it can't be added. Polyscope loads code it didn't ship, so it checks it's `solclientjs` and which version before using it, and the docs say how to get it. A build check fails if the library is ever in a bundle. If Solace grants bundling terms, the user-supplied copy becomes an override.

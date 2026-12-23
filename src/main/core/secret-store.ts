@@ -16,8 +16,8 @@ export interface SecretStore {
   set(sourceId: string, name: string, value: string): Promise<void>
   /** Gives `toSourceId` a copy of every secret of `fromSourceId`. */
   copy(fromSourceId: string, toSourceId: string): Promise<void>
-  /** Forgets every secret of a Source. */
-  remove(sourceId: string): Promise<void>
+  /** Forgets every secret of a Source, or only the one named. */
+  remove(sourceId: string, name?: string): Promise<void>
 }
 
 export interface SecretStoreOptions {
@@ -55,10 +55,12 @@ export function createSecretStore({ dataDir, cipher }: SecretStoreOptions): Secr
       await save()
     },
 
-    async remove(sourceId) {
+    async remove(sourceId, name) {
       const secrets = await saved
-      if (!(sourceId in secrets)) return
-      delete secrets[sourceId]
+      const of = secrets[sourceId]
+      if (!of || (name !== undefined && !(name in of))) return
+      if (name !== undefined) delete of[name]
+      if (name === undefined || !Object.keys(of).length) delete secrets[sourceId]
       await save()
     }
   }
