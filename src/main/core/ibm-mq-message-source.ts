@@ -125,11 +125,23 @@ function userPropertiesIn(header: string): UserProperty[] {
   return rest ? [...properties, { name: 'ibm-mq-usr', value: rest }] : properties
 }
 
+/**
+ * A header's value as it was sent. Node reads one as Latin-1; MQ doesn't document how it sends other characters, so what
+ * is valid UTF-8 is read as that.
+ */
+function headerText(value: string) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(value, 'latin1'))
+  } catch {
+    return value
+  }
+}
+
 /** What the headers a Message's payload comes with say of it, `now` being when it came. */
 function propertiesIn(headers: Answer['headers'], now: number): Omit<MessageProperties, 'id'> {
   const header = (name: string) => {
     const value = headers[name]
-    return (Array.isArray(value) ? value.join() : value)?.trim() || undefined
+    return headerText((Array.isArray(value) ? value.join() : value) ?? '').trim() || undefined
   }
   const [correlationId, replyTo, expiry, persistence, priority, usr] = ['correlationid', 'replyto', 'expiry', 'persistence', 'priority']
     .map((name) => header(`ibm-mq-md-${name}`))
@@ -317,12 +329,12 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = queue
   /** Its payload comes with its properties but its format, and for one that isn't text, with none: the list tells those it has. */
   const readMessage = async (path: SourcePath, id: string): Promise<ReadMessage> => {
     const name = queueAt(path)
-    const [list, read] = await Promise.all([messagingPath(name), messagingPath(name, 'read')])
+    const [listPath, readPath] = await Promise.all([messagingPath(name), messagingPath(name, 'read')])
     const { read: version } = await messagingApiVersions()
     const [listing, payload] = await Promise.all([
       // Two, to tell whether it's the only one with its ID.
-      request(`${list}/messagelist?limit=2&messageId=${encodeURIComponent(id)}`),
-      payloadOf(read, version === 'v3' ? `ID:${id}` : id)
+      request(`${listPath}/messagelist?limit=2&messageId=${encodeURIComponent(id)}`),
+      payloadOf(readPath, version === 'v3' ? `ID:${id}` : id)
     ])
     const { messages: listed } = objectIn(listing, peekError) as { messages?: MqwebMessage[] }
     if (!Array.isArray(listed)) throw new CoreError('NOT_MQWEB', `No list of messages from ${host}`)

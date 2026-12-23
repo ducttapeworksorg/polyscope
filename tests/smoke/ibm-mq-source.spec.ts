@@ -240,6 +240,12 @@ test('a Message is open in one tab, whichever Pane it’s in, and its list keeps
   await expect(message).toHaveCount(1)
   await expect(window.locator('.pane').nth(1)).toHaveAttribute('aria-current', 'true')
 
+  // Moved to the other Pane, the list keeps its place too.
+  await window.getByRole('tab', { name: 'PAYMENTS.IN' }).click()
+  await window.getByRole('tab', { name: 'PAYMENTS.IN' }).click({ button: 'right' })
+  await window.getByRole('menuitem', { name: 'Move to Other Pane' }).click()
+  await expect(row).toBeInViewport()
+
   // Back in one Pane, the list is where it was left.
   await message.press('Delete')
   await expect(window.locator('.pane')).toHaveCount(1)
@@ -262,4 +268,15 @@ test('a Message that isn’t text shows its properties, and that mqweb can’t g
   await expect(window.getByRole('group', { name: 'Properties' })).toContainText('MQDEAD')
   await expect(window.getByRole('tabpanel')).toContainText('mqweb can’t return this Message’s payload')
   await expect(window.getByTestId('editor')).toBeHidden()
+})
+
+test('double-clicking a row keeps its Message open, though it had already opened by the second click', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'PAYMENTS.IN')
+  const box = (await window.getByRole('row').filter({ hasText: '{"payment": 3}' }).boundingBox())!
+  const message = window.getByRole('tab', { name: '…0000000000000003' })
+  await window.mouse.click(box.x + 50, box.y + 10)
+  await message.waitFor()
+  await window.mouse.click(box.x + 50, box.y + 10)
+  await expect(message).not.toHaveClass(/is-preview/)
 })

@@ -448,7 +448,7 @@ export const en = {
   'message.expiresAt': 'Expires',
   'message.expiresAt.never': 'Never',
   'message.redeliveryCount': 'Redelivered',
-  'message.redeliveryCount.tooltip': 'How many times it was delivered and came back: IBM MQ’s backout count.',
+  'message.redeliveryCount.tooltip': 'How many times it was delivered and came back.',
   'message.time': 'Put',
   'message.persistent': 'Persistent',
   'message.persistent.yes': 'Yes',

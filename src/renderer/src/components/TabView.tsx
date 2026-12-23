@@ -8,7 +8,7 @@ import { logLevels } from '../log-level'
 import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
-import { MessageList, type MessageListPlace } from './MessageList'
+import { MessageList } from './MessageList'
 import { MessageToolbar } from './MessageToolbar'
 import { MessagePropertiesPanel, OpenedMessageToolbar } from './MessageView'
 import type { TabsModel } from './use-tabs'
@@ -49,8 +49,6 @@ interface Props {
 export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, children }: Props) {
   const openError = paneActive && model.openError
   const shownLines = useRef<ShownLines | null>(null)
-  // Where each Queue's Message list was left, by tab, so coming back from a Message finds it there.
-  const messageListPlaces = useRef(new Map<string, MessageListPlace>())
   // How many Log Entries of each Log Level each tab's log has, as its viewer last said.
   const [levelCounts, setLevelCounts] = useState<ReadonlyMap<string, LevelCounts>>(new Map())
   const noteLevelCounts = useCallback((key: string, counts: LevelCounts) => setLevelCounts((prev) => new Map(prev).set(key, counts)), [])
@@ -191,8 +189,8 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             queue={activeTab.file}
             connected={connection.state === 'connected'}
             onOpen={(messageId, options) => void model.openMessage(activeTab.key, messageId, options)}
-            place={messageListPlaces.current.get(activeTab.key)}
-            onPlace={(place) => void messageListPlaces.current.set(activeTab.key, place)}
+            place={model.messageListPlaces.get(activeTab.key)}
+            onPlace={(place) => void model.messageListPlaces.set(activeTab.key, place)}
             onDetailsNeeded={(messageIds) => model.loadMessageDetails(activeTab.key, messageIds)}
           />
         )}
