@@ -301,7 +301,7 @@ Besides the core, the main process owns what needs the OS: native folder and fil
 1. Creates the core over the extension's global storage folder, with secrets in VS Code's `SecretStorage` (`secret-storage.ts`).
 2. Registers a read-only **`FileSystemProvider`** for the `polyscope://<sourceId>/<path>` scheme (`file-provider.ts`, `polyscope-uri.ts`), so VS Code's own editor can open Source files.
 3. Registers the **sidebar webview view** (`sidebar-view.ts`), which shows Polyscope's Sources pane.
-4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams, Queues, Messages and Large Files, which VS Code's editor can't show (ADR 0005).
+4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams, Queues and Large Files, which VS Code's editor can't show (ADR 0005), and for Messages, whose properties it has no place for but a hover.
 5. Decorates `polyscope://` tabs with their Environment's colour (`tab-decorations.ts`, `environment-colors.ts`).
 6. Highlights the Messages open in VS Code's editor and shows their properties in its hover (`message-documents.ts`).
 7. Saves copies of files, log views' lines and Messages where VS Code's Save dialog says, showing each in a progress notification with Cancel (`save-progress.ts`).
@@ -341,7 +341,7 @@ It has two implementations:
 | UI side | `src/preload/index.ts`, via `contextBridge` | `src/extension/bridge/webview.ts`, installed by `src/renderer/extension/bridge.ts` |
 | Transport | `ipcRenderer.invoke('core', method, args)` / `webContents.send` | `postMessage` with `{ kind: 'call', id, method, args }` / `{ kind: 'reply', id, … }` / `{ kind: 'event', … }` (`protocol.ts`) |
 | Host side | `src/main/ipc.ts` | `src/extension/bridge/host.ts` (`serveBridge`) |
-| Extras | — | `ExtensionBridge` adds `open`, `retitle`, `ownViewer`, `openExtensionSettings` |
+| Extras | — | `ExtensionBridge` adds `open`, `retitle`, `openFailed`, `ownViewer`, `openExtensionSettings` |
 | Save a copy | `registerSaveCopyIpc` asks with Electron's Save dialog; the renderer shows progress | `HostShell.saveCopy` asks with VS Code's Save dialog and shows progress and Cancel in a VS Code notification (`save-progress.ts`) |
 
 Both host sides call the core through the same function, **`callCore`** (`src/main/core-call.ts`). It checks the method name against `coreMethods`, calls it, and returns a `CoreResult`: `{ ok: true, value }` or `{ ok: false, code, message }`, plus the `hostKey` a HOST_KEY_UNKNOWN failure offers to trust. Errors travel as values because a thrown `Error` loses its `code` crossing IPC. The extension's host side also remembers the Follows and Large Files each webview started, and lets them go when that webview closes.
@@ -479,7 +479,7 @@ The same pattern covers Large Files (`openFile` → `largeFileId` → `LargeFile
 | `src/shared` | Nothing outside itself | Node, DOM, Electron, VS Code, React |
 | `src/main/core` | `src/shared`, Node, SDKs (AWS, Kubernetes) | Electron, `vscode`, renderer code |
 | `src/main` (outside `core`) | Core, shared, Electron | `vscode`, renderer components |
-| `src/extension` | Core, shared, `vscode`, a few framework-free renderer helpers (`i18n`, `environments.ts`, `message-properties.ts`) | Electron, React components |
+| `src/extension` | Core, shared, `vscode`, a few framework-free renderer helpers (`i18n`, `environments.ts`, `message-properties.ts`, `source-target.ts`) | Electron, React components |
 | `src/preload` | Shared, Electron's `contextBridge`/`ipcRenderer` | Core |
 | `src/renderer` | Shared, `core-client.ts`, React, Monaco | Core, Node, Electron, `vscode` |
 
@@ -578,7 +578,7 @@ Because the core has no Electron dependency, most behaviour is tested by calling
 | Change tab behaviour | `workspace.ts` (pure state, tested in `workspace.test.ts`) and `use-tabs.ts` (side effects) |
 | Change a dialog's fields for a Source Type | `source-types.tsx` |
 | Use an OS feature (dialogs, clipboard, window) | `src/main/ipc.ts` + `PolyscopeBridge`, and an equivalent in `HostShell` for the extension |
-| Change how VS Code opens things | `src/extension/extension.ts` (`open`), `file-provider.ts`, `viewer-tab.ts` |
+| Change how VS Code opens things | `src/extension/extension.ts` (`open`), `file-provider.ts`, `viewer-tab.ts`, `message-documents.ts` |
 | Change updates | `src/main/updates.ts` (decisions, tested), `update-engines.ts` (electron-updater / GitHub API) |
 | Explain a domain term | `GLOSSARY.md` |
 | Record an architectural decision | A new ADR in `docs/adr/` |

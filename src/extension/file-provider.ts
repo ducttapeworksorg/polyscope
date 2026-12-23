@@ -3,6 +3,7 @@ import type { CoreErrorCode } from '@shared/core-api'
 import type { Core } from '../main/core/core'
 import { CoreError } from '../main/core/core-error'
 import { t } from '../renderer/src/i18n'
+import { describeUnreadable } from '../renderer/src/message-properties'
 import type { MessageDocuments } from './message-documents'
 import { locationOf } from './polyscope-uri'
 
@@ -26,8 +27,8 @@ const readOnly = () => {
 
 /**
  * The read-only `polyscope` file system, through which VS Code's editor shows the files of File Sources, delivered
- * decompressed, snapshots of Log Streams, and Messages' payloads, noting in `messages` what else each says. Reading a file of a Disconnected Source connects it,
- * so the tabs VS Code restores after a reload work.
+ * decompressed, snapshots of Log Streams, and Messages' payloads, noting in `messages` what else each says. Reading a
+ * file of a Disconnected Source connects it, so the tabs VS Code restores after a reload work.
  */
 export function createFileProvider(core: Core, messages: Pick<MessageDocuments, 'noteRead'>): FileSystemProvider {
   const connecting = new Map<string, Promise<unknown>>()
@@ -62,7 +63,7 @@ export function createFileProvider(core: Core, messages: Pick<MessageDocuments, 
   async function readPayload(uri: Uri, sourceId: string, queuePath: string, messageId: string) {
     const message = await core.openMessage(sourceId, queuePath, messageId)
     const { payload } = message
-    if (payload.state === 'unreadable') throw new Error(t(payload.notText ? 'message.notText' : 'message.unreadable', { message: payload.message }))
+    if (payload.state === 'unreadable') throw new Error(describeUnreadable(payload))
     messages.noteRead(uri, message)
     return Buffer.from(payload.bytes, 'base64')
   }

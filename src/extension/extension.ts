@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import { homedir, release } from 'node:os'
 import { join } from 'node:path'
 import { commands, ConfigurationTarget, env, EventEmitter, ExtensionMode, ProgressLocation, Uri, version, window, workspace, type ExtensionContext } from 'vscode'
-import type { CoreErrorCode, CoreResult, SaveCopyStarted } from '@shared/core-api'
+import { messageAt, type CoreErrorCode, type CoreResult, type SaveCopyStarted } from '@shared/core-api'
 import { createAppLog } from '../main/app-log'
 import { resultOf } from '../main/core-call'
 import { createCore, type Core } from '../main/core/core'
@@ -115,9 +115,10 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     open,
     // Only a viewer tab has a title of its own to change; see createViewerTabs.
     retitle: async () => {},
+    openFailed: async () => {},
     sourcesChanged() {
       tabDecorations.refresh()
-      viewerTabs.sourcesChanged()
+      void viewerTabs.sourcesChanged()
     },
     ownViewer: async () => ownViewer(),
     onOwnViewerChanged(listener) {
@@ -171,11 +172,20 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
   /** Whether a file is over the "open anyway" limit; if that can't be told, VS Code's editor shows why, as above. */
   const isOverOpenAnywayLimit = ({ sourceId, path }: OpenRequest) => core.isOverOpenAnywayLimit(sourceId, path).catch(() => false)
 
+  /** Whether a Message has a payload to show, and so to hover over; if that can't be told, VS Code's editor shows why. */
+  const hasPayload = async ({ sourceId, path }: OpenRequest) => {
+    const { queuePath, messageId } = messageAt(path)!
+    const message = await core.openMessage(sourceId, queuePath, messageId).catch(() => undefined)
+    return !message || (message.payload.state !== 'unreadable' && message.payload.size > 0)
+  }
+
   /**
    * Opens what a webview asks for where it belongs (ADR 0005), read through the `polyscope` file system when it's
-   * VS Code's editor. A Queue's Message list always opens in a viewer tab, as VS Code's editor has nothing like it. With `polyscope.ownViewer` on: a file in VS Code's editor unless it's a Large File; Large Files,
-   * Log Streams, Follows and Messages in a viewer tab. Off: everything in VS Code's editor, a Log Stream as a snapshot of its
-   * Last N lines, a Message as its payload with its properties in the hover, bar a file over the "open anyway" limit, refused; Follows aren't offered then.
+   * VS Code's editor. With `polyscope.ownViewer` on: a file in VS Code's editor unless it's a Large File; Large Files,
+   * Log Streams, Follows and Messages in a viewer tab. Off: everything in VS Code's editor, a Log Stream as a snapshot
+   * of its Last N lines, a Message as its payload with its properties in the hover, bar a file over the "open anyway"
+   * limit, refused; Follows aren't offered then. Either way a Queue's Message list opens in a viewer tab, as VS Code's
+   * editor has nothing like it, and so does a Message with no payload to show, for its properties.
    */
   async function open(request: OpenRequest) {
     const { kind, sourceId, path, pinned, inEditor } = request
@@ -193,6 +203,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
       return inVsCodeEditor(polyscopeUri(sourceId, path, await sourceNameOf(sourceId)))
     }
     if (ownViewer()) return viewerTabs.open(request)
+    if (kind === 'message' && !(await hasPayload(request))) return viewerTabs.open(request)
     if (kind === 'message') return inVsCodeEditor(polyscopeMessageUri(sourceId, path, await sourceNameOf(sourceId)))
     if (kind === 'log') return inVsCodeEditor(polyscopeLogUri(sourceId, path, await sourceNameOf(sourceId)))
     // A Follow isn't offered with ownViewer off: VS Code's editor can't append to what it shows.

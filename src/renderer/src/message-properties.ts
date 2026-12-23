@@ -1,4 +1,4 @@
-import type { MessageProperties } from '@shared/core-api'
+import type { MessageProperties, UnreadablePayload } from '@shared/core-api'
 import { t } from './i18n'
 import { formatCount, formatDateTime } from './i18n/format'
 
@@ -31,3 +31,6 @@ export function propertiesShown(properties: MessageProperties, formatTime = form
   ]
   return shown.filter((property): property is PropertyShown => property.value !== undefined)
 }
+
+/** Why a Message's payload can't be read, as it's told to the user. */
+export const describeUnreadable = ({ notText, message }: UnreadablePayload) => t(notText ? 'message.notText' : 'message.unreadable', { message })

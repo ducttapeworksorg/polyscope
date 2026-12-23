@@ -111,7 +111,7 @@ VS Code's **Polyscope: Own Viewer** setting (`polyscope.ownViewer`, on by defaul
 - Log Streams open as a snapshot of their Last N lines.
 - Follow isn't offered.
 - A restarted container's **Previous Log** can't be opened: it's switched to with the **Previous** toggle in a log's toolbar, which VS Code's editor doesn't have.
-- A Message opens as its payload alone, with its properties in the hover: point at the payload to see them. One whose payload can't be read says why instead. There's no **Pretty-print**.
+- A Message opens as its payload alone, with its properties in the hover: point at the payload to see them. One whose payload is empty or can't be read opens in a viewer tab, which shows its properties. There's no **Pretty-print**.
 - A Large File opens only if it's within Polyscope's "open anyway" limit. A bigger one is refused, with an offer to turn the setting back on.
 
 **Save a copy…** is on a file's right-click menu in Polyscope's sidebar, in a Large File's viewer tab, and in a log's viewer tab, where it saves the lines the tab holds, and in a Message's viewer tab, as in the app (see [Save a copy](reading.md#save-a-copy)). VS Code's Save dialog asks where, suggesting the file's name in your workspace's folder, or in your home folder if there's none; under Remote-SSH, WSL or a Dev Container, that's on the remote machine, where VS Code's own **Save As** would put it, and the copy is saved there. A VS Code notification shows how a save is going, with **Cancel**; a cancelled save leaves nothing behind. Files open in VS Code's editor are saved with its own **Save As**.

@@ -70,6 +70,7 @@ export function createWebviewBridge({ post, listen }: Channel): ExtensionBridge 
     openExtensionSettings: call('openExtensionSettings'),
     open: call('open'),
     retitle: call('retitle'),
+    openFailed: call('openFailed'),
     ownViewer: call('ownViewer'),
     onOwnViewerChanged: on('ownViewerChanged'),
     onUpdateStatus: on('updateStatus'),

@@ -15,6 +15,7 @@
     "src/renderer/src/i18n/en.ts",
     "src/renderer/src/i18n/format.ts",
     "src/renderer/src/message-properties.ts",
+    "src/renderer/src/source-target.ts",
     "tests/extension/**/*",
     "scripts/build-extension.mts"
   ]

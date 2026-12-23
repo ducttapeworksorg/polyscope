@@ -78,6 +78,12 @@ function ViewerTab() {
     if (title) void bridge.retitle(title)
   }, [title])
 
+  // Opened again, it's then read again in a new tab, rather than this one shown.
+  const failed = !tabs.activeTab && tabs.openError !== null
+  useEffect(() => {
+    if (failed) void bridge.openFailed()
+  }, [failed])
+
   // The sidebar connects and disconnects the Source; a Follow ending on its own says it may have.
   useEffect(() => core.onFollowEvent((event) => event.kind === 'ended' && void syncConnection()), [])
   // The Source can go to Error by itself, when connecting it again after its connection dropped fails.

@@ -29,6 +29,8 @@ export interface ExtensionBridge extends PolyscopeBridge {
   open(request: OpenRequest): Promise<void>
   /** Names a viewer tab anew, say once its log view switches to a Previous Log; the sidebar has no title of its own to change. */
   retitle(title: string): Promise<void>
+  /** Says a viewer tab couldn't open what it's for, and so shows only why. */
+  openFailed(): Promise<void>
   /** Whether `polyscope.ownViewer` is on: Follows, Log Streams, Messages and Large Files open in Polyscope's viewer tabs. */
   ownViewer(): Promise<boolean>
   /** Tells `listener` whenever `polyscope.ownViewer` changes; returns what unsubscribes it. */

@@ -21,6 +21,8 @@ export interface HostShell {
   open(request: OpenRequest): Promise<void>
   /** Names the webview's tab anew; nothing happens for a view that has no tab. */
   retitle(title: string): Promise<void>
+  /** The webview's tab couldn't open what it's for; nothing happens for a view that has no tab. */
+  openFailed(): Promise<void>
   /** A Source or an Environment was added, edited or deleted, changing what labels and tints its tabs. */
   sourcesChanged(): void
   /** Whether `polyscope.ownViewer` is on. */
@@ -112,6 +114,7 @@ export function serveBridge({ core, log, shell, post }: Options) {
     applyUpdate: async () => {},
     open: (request) => shell.open(request),
     retitle: (title) => shell.retitle(title),
+    openFailed: () => shell.openFailed(),
     ownViewer: () => shell.ownViewer()
   }
 

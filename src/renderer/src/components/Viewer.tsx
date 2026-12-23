@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { formatCount, formatSize } from '../i18n/format'
 import { LogEntries, type LevelCounts } from '../log-entries'
 import { followLines, shownContent } from '../log-lines'
+import { describeUnreadable } from '../message-properties'
 import { editorFontFamily, monaco } from '../monaco'
 import { editorTextOf, hiddenLevelsOf, joinLines, largeFileIdsIn, type OpenTab } from '../workspace'
 import { LargeFileViewer, type LargeFilePlace } from './LargeFileViewer'
@@ -364,7 +365,7 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
       )}
       {unreadable && (
         <div className="viewer__empty viewer__binary">
-          <p>{t(unreadable.notText ? 'message.notText' : 'message.unreadable', { message: unreadable.message })}</p>
+          <p>{describeUnreadable(unreadable)}</p>
         </div>
       )}
       {activeTab && binary && (

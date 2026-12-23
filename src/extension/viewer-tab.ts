@@ -1,4 +1,5 @@
 import { ViewColumn, window, type WebviewPanel } from 'vscode'
+import { targetOf } from '../renderer/src/source-target'
 import type { HostShell } from './bridge/host'
 import type { OpenRequest } from './bridge/protocol'
 import { servePage, type WebviewOptions } from './webview-page'
@@ -10,40 +11,63 @@ export const viewerViewType = 'polyscope.viewer'
 export interface ViewerTabs {
   /** Opens a viewer tab for `request`, or shows the one it has if it's a Queue's or a Message's. */
   open(request: OpenRequest): void
-  /**
-   * A Source changed, maybe to point somewhere else: what's opened from now on gets a new tab, rather than one
-   * showing what was there before.
-   */
-  sourcesChanged(): void
+  /** Sources changed: the tabs of Queues and Messages whose Source is gone, or now points somewhere else, close. */
+  sourcesChanged(): Promise<void>
+}
+
+/** A Queue's or a Message's viewer tab. */
+interface MessagingTab {
+  panel: WebviewPanel
+  sourceId: string
+  /** Where its Source pointed when it was opened. */
+  target: Promise<string | undefined>
+  /** Set once it couldn't open what it's for, and so shows only why. */
+  failed: boolean
 }
 
 /**
  * Opens Polyscope viewer tabs: each a webview tab hosting the desktop app's viewer for one Followed file, Log Stream,
- * Large File, Queue or Message, its `window.polyscope` bridged to the core here. Closing it stops its Follow and lets its Large
- * File go. It's kept alive while hidden, so a Follow goes on behind other tabs, but isn't restored after a reload: no
- * serializer is registered for it.
+ * Large File, Queue or Message, its `window.polyscope` bridged to the core here. Closing it stops its Follow and lets
+ * its Large File go. It's kept alive while hidden, so a Follow goes on behind other tabs, but isn't restored after a
+ * reload: no serializer is registered for it.
  */
 export function createViewerTabs(options: WebviewOptions): ViewerTabs {
-  // The tab of each Queue and Message open in one, by its Source and path.
-  const reusable = new Map<string, WebviewPanel>()
+  // By Source and path.
+  const messagingTabs = new Map<string, MessagingTab>()
+
+  /** Where each Source points, by its id. */
+  const targets = async () => new Map((await options.core.listSources()).map((source) => [source.id, targetOf(source)]))
 
   return {
     open(request) {
-      const key = request.kind === 'queue' || request.kind === 'message' ? `${request.sourceId}/${request.path}` : undefined
-      const shown = key !== undefined && reusable.get(key)
-      if (shown) return shown.reveal()
-      const panel = openPanel(options, request)
-      if (key === undefined) return
-      reusable.set(key, panel)
-      panel.onDidDispose(() => {
-        if (reusable.get(key) === panel) reusable.delete(key)
+      const { kind, sourceId, path } = request
+      if (kind !== 'queue' && kind !== 'message') return void openPanel(options, request)
+      const key = `${sourceId}/${path}`
+      const shown = messagingTabs.get(key)
+      if (shown && !shown.failed) return shown.panel.reveal()
+      const panel = openPanel(options, request, () => {
+        tab.failed = true
       })
+      const tab: MessagingTab = { panel, sourceId, target: targets().then((now) => now.get(sourceId)), failed: false }
+      messagingTabs.set(key, tab)
+      panel.onDidDispose(() => {
+        if (messagingTabs.get(key) === tab) messagingTabs.delete(key)
+      })
+      // One that failed is tried again in its place.
+      shown?.panel.dispose()
     },
-    sourcesChanged: () => reusable.clear()
+
+    async sourcesChanged() {
+      const now = await targets()
+      for (const { panel, sourceId, target } of [...messagingTabs.values()]) {
+        if ((await target) !== now.get(sourceId) || !now.has(sourceId)) panel.dispose()
+      }
+    }
   }
 }
 
-function openPanel(options: WebviewOptions, request: OpenRequest): WebviewPanel {
+/** Opens a viewer tab for `request`, calling `onFailed` if it couldn't open what it's for. */
+function openPanel(options: WebviewOptions, request: OpenRequest, onFailed = () => {}): WebviewPanel {
   // Named by the viewer once it's open, as its log view switches to a Previous Log and back.
   const panel = window.createWebviewPanel(viewerViewType, request.name, ViewColumn.Active, {
     enableScripts: true,
@@ -59,6 +83,9 @@ function openPanel(options: WebviewOptions, request: OpenRequest): WebviewPanel 
     },
     async retitle(title) {
       panel.title = title
+    },
+    async openFailed() {
+      onFailed()
     }
   }
   servePage(panel.webview, panel.onDidDispose, { ...options, shell }, 'viewer', request)
