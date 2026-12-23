@@ -397,7 +397,7 @@ Some things can't be shown:
 
 The Queues of one Message VPN, each with how many Messages are waiting on it. Polyscope reads them through **SEMP**, the broker's management API, so there's no Solace client to install. It never publishes, takes, moves or deletes a Message, and changes nothing on the broker.
 
-Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so.
+Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so. In the VS Code extension, Queues are listed but don't open yet.
 
 ### What to ask your Solace administrator for
 

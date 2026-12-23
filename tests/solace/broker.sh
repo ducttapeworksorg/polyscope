@@ -17,7 +17,7 @@ password=passw0rd
 docker rm -f "$name" > /dev/null 2>&1 || true
 [ "${1:-}" != --down ] || exit 0
 
-# It refuses to start with a lower limit of open files than this, or less shared memory.
+# It refuses to start with a lower limit of open files than this. (Under rootless podman, it also needs --user 1001:0.)
 docker run -d --name "$name" --shm-size=1g --ulimit core=-1 --ulimit nofile=2448:524288 -p "127.0.0.1:$port:8080" \
   -e username_admin_globalaccesslevel=admin -e "username_admin_password=$password" -e system_scaling_maxconnectioncount=100 \
   "$image" > /dev/null

@@ -5,6 +5,7 @@ import {
   defaultDockerContext,
   dockerStandaloneGroup,
   filesWorkloadKinds,
+  isMessageSource,
   queueNameOf,
   type AwsAuth,
   type AzureBlobAuth,
@@ -1087,7 +1088,7 @@ interface BrokerLabels {
 function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChange, editing, labels, children }: FieldsProps<S> & { labels: BrokerLabels; children: ReactNode }) {
   const auth = value.auth ?? 'password'
   // Only a secret stored for the way it signs in counts.
-  const signsInSame = (editing?.type === 'ibmMq' || editing?.type === 'solace') && editing.auth === auth
+  const signsInSame = editing && isMessageSource(editing) && editing.auth === auth
   const stored = signsInSame && (auth === 'password' ? editing.passwordSet : editing.passphraseSet)
 
   const set = (changes: Partial<IbmMqSettings | SolaceSettings>) => onChange({ ...value, ...changes })
@@ -1097,13 +1098,13 @@ function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChang
       {children}
       <div className="field">
         <span className="field__label" id="broker-auth-label">
-          {t('brokerSource.auth')}
+          {t('messageSource.auth')}
         </span>
         <div className="segmented" role="radiogroup" aria-labelledby="broker-auth-label">
           {(['password', 'certificate'] as const satisfies BrokerAuth[]).map((option) => (
             <label key={option} className="segmented__option">
               <input type="radio" name="broker-auth" value={option} checked={auth === option} onChange={() => set({ auth: option })} />
-              {t(`brokerSource.auth.${option}`)}
+              {t(`messageSource.auth.${option}`)}
             </label>
           ))}
         </div>
@@ -1111,7 +1112,7 @@ function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChang
       </div>
       {auth === 'password' ? (
         <>
-          <TextField label="brokerSource.user" value={value.user ?? ''} onChange={(user) => set({ user })} />
+          <TextField label="messageSource.user" value={value.user ?? ''} onChange={(user) => set({ user })} />
           <SecretField
             kind="password"
             value={value.password ?? ''}
@@ -1122,17 +1123,17 @@ function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChang
       ) : (
         <>
           <FileField
-            label="brokerSource.certFile"
-            hint="brokerSource.certFile.hint"
-            filter="brokerSource.certFile.filter"
+            label="messageSource.certFile"
+            hint="messageSource.certFile.hint"
+            filter="messageSource.certFile.filter"
             extensions={['pem', 'crt', 'cer', 'p12', 'pfx']}
             value={value.certFile ?? ''}
             onChange={(certFile) => set({ certFile })}
           />
           <FileField
-            label="brokerSource.keyFile"
-            hint="brokerSource.keyFile.hint"
-            filter="brokerSource.keyFile.filter"
+            label="messageSource.keyFile"
+            hint="messageSource.keyFile.hint"
+            filter="messageSource.keyFile.filter"
             extensions={['pem', 'key']}
             value={value.keyFile ?? ''}
             onChange={(keyFile) => set({ keyFile })}
@@ -1140,7 +1141,7 @@ function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChang
           <SecretField
             kind="passphrase"
             value={value.passphrase ?? ''}
-            hint={stored ? 'signIn.passphrase.stored' : 'brokerSource.passphrase.hint'}
+            hint={stored ? 'signIn.passphrase.stored' : 'messageSource.passphrase.hint'}
             onChange={(passphrase) => set({ passphrase })}
           />
         </>

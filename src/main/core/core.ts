@@ -57,7 +57,7 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, messageDetailsLimit, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
+import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
 import { defaultSettings, isPositiveWholeNumber, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
@@ -215,10 +215,6 @@ type SolaceSettings = Extract<Target, { type: 'solace' }>
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
   settings.type === 's3' || settings.type === 'cloudwatchLogs'
 
-/** Whether a Source is a Message Source, signing in to its broker's management API. */
-const isBrokerSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'ibmMq' | 'solace' }> =>
-  settings.type === 'ibmMq' || settings.type === 'solace'
-
 /** What needs a Message Source's settings, in a failure saying what's missing. */
 const brokerWho = { ibmMq: 'An IBM MQ Source', solace: 'A Solace Source' } as const
 
@@ -234,7 +230,7 @@ function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: st
     const auth = settings.auth ?? 'connectionString'
     return auth === 'azureCli' ? undefined : auth
   }
-  if (settings.type === 'ibmMq' || settings.type === 'solace') return settings.auth === 'certificate' ? 'passphrase' : 'password'
+  if (isMessageSourceType(settings.type)) return settings.auth === 'certificate' ? 'passphrase' : 'password'
   if (settings.type === 'systemdJournal' && settings.target !== 'ssh') return undefined
   if (settings.type !== 'sshFiles' && settings.type !== 'dockerLogs' && settings.type !== 'systemdJournal') return undefined
   const auth = settings.auth ?? (settings.type === 'sshFiles' ? 'keyFile' : 'agent')
@@ -249,7 +245,7 @@ const signsInOverSsh = <S extends { type: SourceTypeId }>(settings: S): settings
 
 /** Whether a Source Type's Sources may keep a passphrase or a password, whichever they sign in with. */
 const keepsPassphraseOrPassword = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'sshFiles' | 'dockerLogs' | 'systemdJournal' | 'ibmMq' | 'solace' }> =>
-  signsInOverSsh(settings) || isBrokerSource(settings)
+  signsInOverSsh(settings) || isMessageSource(settings)
 
 /** An http(s) address as a URL with a scheme (`scheme` unless given), or blank if it's blank; failing with `code` if it's neither. */
 function normaliseUrl(input: string, scheme: 'http' | 'https', code: 'INVALID_HOST' | 'INVALID_PROXY') {
@@ -1393,8 +1389,8 @@ export function createCore(options: CoreOptions = {}): Core {
     return { ...logSource, close: () => connection.close(), onDropped: (listener) => connection.onDrop(listener) }
   }
 
-  /** A Message Source, once `check` shows its broker is there and lets it list Queues; closed if not. */
-  const checked = async <M extends MessageSource>(messageSource: M, check: (messageSource: M) => Promise<unknown>) => {
+  /** A Message Source, closed unless `check` shows its broker is there and lets it list Queues. */
+  const closedUnless = async <M extends MessageSource>(messageSource: M, check: (messageSource: M) => Promise<unknown>) => {
     try {
       await check(messageSource)
     } catch (error) {
@@ -1407,9 +1403,9 @@ export function createCore(options: CoreOptions = {}): Core {
   /** Opens a Message Source's broker. */
   const reachBroker = async (target: IbmMqSettings | SolaceSettings, secret?: string): Promise<MessageSource> => {
     const reached = await brokerTargetReadIn(target, secret)
-    if (target.type === 'solace') return checked(createSolaceMessageSource({ ...reached, messageVpn: target.messageVpn }), (solace) => solace.checkAccess())
+    if (target.type === 'solace') return closedUnless(createSolaceMessageSource({ ...reached, messageVpn: target.messageVpn }), (solace) => solace.checkAccess())
     // Listing its Queues is all that shows a queue manager is there, and that signing in gave a role to.
-    return checked(createIbmMqMessageSource({ ...reached, queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
+    return closedUnless(createIbmMqMessageSource({ ...reached, queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
   }
 
   /**
@@ -1432,7 +1428,7 @@ export function createCore(options: CoreOptions = {}): Core {
       serverVersion = engine.version
     } else if (target.type === 'cloudwatchLogs') backend = { kind: 'logs', logSource: createCloudWatchLogSource(await cloudWatchTargetReadIn(target, secret)) }
     else if (target.type === 'systemdJournal') backend = { kind: 'logs', logSource: await reachJournal(target, secret) }
-    else if (isBrokerSource(target)) backend = { kind: 'messages', messageSource: await reachBroker(target, secret) }
+    else if (isMessageSource(target)) backend = { kind: 'messages', messageSource: await reachBroker(target, secret) }
     else backend = { kind: 'logs', logSource: await reachKubernetes(target) }
     try {
       return { backend, nodes: await listBackend(backend, ''), ...(serverVersion !== undefined && { serverVersion }) }
@@ -1504,7 +1500,7 @@ export function createCore(options: CoreOptions = {}): Core {
     }
     const withPassword =
       overSsh?.server.auth === 'password' ? overSsh.who
-      : isBrokerSource(target) && target.auth === 'password' ? brokerWho[target.type]
+      : isMessageSource(target) && target.auth === 'password' ? brokerWho[target.type]
       : undefined
     if (withPassword && typed === undefined && (await secretFor(input, editing)) === undefined) {
       throw new CoreError('PASSWORD_REQUIRED', `${withPassword} signing in with a password needs one`)

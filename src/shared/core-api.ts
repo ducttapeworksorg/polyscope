@@ -31,6 +31,12 @@ export const sourceTypeIds: readonly SourceTypeId[] = [
   'solace'
 ]
 
+/** Whether a Source Type is a Message Source type, whose Sources sign in to a broker's management API. */
+export const isMessageSourceType = (type: SourceTypeId): type is 'ibmMq' | 'solace' => type === 'ibmMq' || type === 'solace'
+
+/** Whether a Source, or its settings, is a Message Source's. */
+export const isMessageSource = <S extends { type: SourceTypeId }>(source: S): source is Extract<S, { type: 'ibmMq' | 'solace' }> => isMessageSourceType(source.type)
+
 export interface NewLocalSource {
   type: 'local'
   name: string
@@ -243,7 +249,7 @@ export interface NewSystemdJournalSource {
 export type BrokerAuth = 'password' | 'certificate'
 
 /** How a Message Source reaches its broker's management API and signs in to it, whatever its Source Type. */
-interface NewBrokerSource {
+interface NewMessageSource {
   name: string
   /** The address the API is served at, e.g. `https://mq.internal:9443`; https is assumed without a scheme. */
   host: string
@@ -276,7 +282,7 @@ interface NewBrokerSource {
  * Its `host` is the mqweb server's address: the path of its REST API or console (`/ibmmq/…`) is dropped, but one before
  * it, as a reverse proxy may add, is kept.
  */
-export interface NewIbmMqSource extends NewBrokerSource {
+export interface NewIbmMqSource extends NewMessageSource {
   type: 'ibmMq'
   /** The one queue manager whose Queues the Source shows, e.g. `QM1`. */
   queueManager: string
@@ -286,7 +292,7 @@ export interface NewIbmMqSource extends NewBrokerSource {
  * Its `host` is the address the broker serves SEMP at, and its user a management one, not a client username: the path of
  * SEMP (`/SEMP/…`) is dropped, but one before it, as a reverse proxy may add, is kept.
  */
-export interface NewSolaceSource extends NewBrokerSource {
+export interface NewSolaceSource extends NewMessageSource {
   type: 'solace'
   /** The one Message VPN whose Queues the Source shows, e.g. `default`. */
   messageVpn: string
@@ -498,7 +504,7 @@ export interface SystemdJournalSourceInfo extends SourceIdentity {
   passwordSet: boolean
 }
 
-interface BrokerSourceInfo extends SourceIdentity {
+interface MessageSourceInfo extends SourceIdentity {
   /** Normalised: a URL with its scheme, without the API's own path or a trailing '/'. */
   host: string
   auth: BrokerAuth
@@ -519,12 +525,12 @@ interface BrokerSourceInfo extends SourceIdentity {
   proxyUrl: string
 }
 
-export interface IbmMqSourceInfo extends BrokerSourceInfo {
+export interface IbmMqSourceInfo extends MessageSourceInfo {
   type: 'ibmMq'
   queueManager: string
 }
 
-export interface SolaceSourceInfo extends BrokerSourceInfo {
+export interface SolaceSourceInfo extends MessageSourceInfo {
   type: 'solace'
   messageVpn: string
 }
