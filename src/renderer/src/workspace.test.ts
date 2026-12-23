@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { LargeFile, LogNode, PeekedQueue, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
+import type { LargeFile, LogNode, OpenedMessage, PayloadText, PeekedQueue, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
 import {
   addEarlierLines,
   addMessageDetails,
@@ -26,6 +26,8 @@ import {
   reviseTabs,
   hiddenLevelsOf,
   markLogStreamGone,
+  markMessageGone,
+  showPayload,
   markPodGone,
   moveTab,
   moveToOtherPane,
@@ -534,6 +536,30 @@ describe('reading further back in a log view', () => {
 
     expect(onlyTab(reopened)).not.toHaveProperty('loadedEarlier')
     expect(earlierOf(onlyTab(reopened))).toBe('e1')
+  })
+})
+
+describe('a Message’s tab', () => {
+  const payload: PayloadText = { state: 'read', size: 4, content: 'Zoë', encoding: 'utf-8', language: 'plaintext', bytes: 'Wm/Dqw==' }
+  const message = (name: string): OpenedMessage => ({ view: 'message', path: `queues/q/${name}`, name, queuePath: 'queues/q', peekedAt: 0, properties: { id: name }, payload })
+  const opened = openTab(emptyWorkspace, { key: 'm', source, file: message('a') })
+  const shownIn = (ws: Workspace) => ws.panes[0]!.tabs[0]!
+
+  it('is called by its ID, by its end when it’s long, as a queue manager’s all start the same', () => {
+    expect(tabName({ source, file: message('id-1') })).toBe('id-1')
+    expect(tabName({ source, file: message('414d5120514d31202020202020202020000000000000002a') })).toBe('…000000000000002a')
+  })
+
+  it('keeps what was Peeked once it’s found gone, until it’s read again', () => {
+    const gone = markMessageGone(opened, 'm')
+    expect(shownIn(gone)).toMatchObject({ messageGone: true, file: message('a') })
+    expect(shownIn(reopenTab(gone, 'm', message('a')))).not.toHaveProperty('messageGone')
+  })
+
+  it('shows its payload in another encoding, still gone if it was', () => {
+    const latin1: PayloadText = { ...payload, content: 'ZoÃ«', encoding: 'latin1' }
+    const shown = shownIn(showPayload(markMessageGone(opened, 'm'), 'm', latin1, { encoding: 'latin1' }))
+    expect(shown).toMatchObject({ messageGone: true, pinned: true, openAs: { encoding: 'latin1' }, file: { ...message('a'), payload: latin1 } })
   })
 })
 

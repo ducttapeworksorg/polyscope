@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { messageDetailsLimit, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo } from '@shared/core-api'
+import { messageDetailsLimit, messagePathOf, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo } from '@shared/core-api'
 import { core, CoreCallError, describeError } from '../core-client'
 import { createFollowFeed } from '../follow-feed'
 import type { LogLevel } from '../log-level'
@@ -24,6 +24,7 @@ import {
   logShownBy,
   logToShow,
   markLogStreamGone,
+  markMessageGone,
   markPodGone,
   noteRestart,
   noteSlowed,
@@ -34,6 +35,8 @@ import {
   reopenLogTab,
   reopenTab,
   setLogView,
+  shortId,
+  showPayload,
   toggleLevel as toggleTabLevel,
   type LogFailed,
   type LogShown,
@@ -191,6 +194,15 @@ export function useTabs({ onSourcesChanged }: Options) {
   const openQueue = (source: SourceInfo, node: Pick<QueueNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
     openInTab(source, node, options, () => core.peekQueue(source.id, node.path))
 
+  /** Opens a Message of the Queue a tab lists, pinning that tab, as opening from it is working with it. */
+  const openMessage = async (listKey: string, messageId: string, options?: OpenInTabOptions) => {
+    const list = findTab(workspace, listKey)
+    if (list?.file.view !== 'messages') return
+    const { source, file } = list
+    setWorkspace((ws) => pinTab(ws, listKey))
+    await openInTab(source, { path: messagePathOf(file.path, messageId), name: shortId(messageId) }, options, () => core.openMessage(source.id, file.path, messageId))
+  }
+
   /**
    * Follows a file in a log view, starting from its last lines: in its tab, if it's open (in the editor
    * or not), or else in a new one. Either way the tab is pinned, as following is working with it.
@@ -238,6 +250,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (!tab) return
     if (isLog(tab.file)) return reopenLog(key)
     if (tab.file.view === 'messages') return peekAgain(key)
+    if (tab.file.view === 'message') return openAs ? decodeMessage(key, openAs) : readMessageAgain(key)
     const options = openAs ?? tab.openAs ?? {}
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
@@ -299,6 +312,39 @@ export function useTabs({ onSourcesChanged }: Options) {
       if (!failsInTab) return setOpenError(describeError(error))
       const failed: LogFailed = { view: 'logFailed', of: 'logStream', path: log.path, name: log.name, previous, lastNLines: shown ?? 'all', timestamps, message: describeError(error) }
       setWorkspace((ws) => reopenLogTab(ws, key, failed, podEventsOf))
+    }
+  }
+
+  /** Shows a Message's payload in another encoding, from what was Peeked: its broker isn't asked again. */
+  const decodeMessage = async (key: string, { encoding }: OpenOptions) => {
+    const file = findTab(workspace, key)?.file
+    if (file?.view !== 'message' || file.payload.state !== 'read') return
+    const isLatest = startFetch(key)
+    setOpenError(null)
+    try {
+      const payload = await core.decodePayload(file.payload, encoding)
+      if (isLatest()) setWorkspace((ws) => showPayload(ws, key, payload, encoding ? { encoding } : {}))
+    } catch (error) {
+      if (isLatest()) setOpenError(describeError(error))
+    }
+  }
+
+  /** Peeks a tab's Message again, pinning the tab: once it has left its Queue, the tab keeps what it shows and says so. */
+  const readMessageAgain = async (key: string) => {
+    const tab = findTab(workspace, key)
+    if (tab?.file.view !== 'message') return
+    const { queuePath, name } = tab.file
+    const openAs = tab.openAs?.encoding ? { encoding: tab.openAs.encoding } : {}
+    const isLatest = startFetch(key)
+    setOpenError(null)
+    setWorkspace((ws) => pinTab(ws, key))
+    try {
+      const file = await core.openMessage(tab.source.id, queuePath, name, openAs)
+      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, file, openAs))
+    } catch (error) {
+      if (!isLatest()) return
+      if (error instanceof CoreCallError && error.code === 'MESSAGE_GONE') setWorkspace((ws) => markMessageGone(ws, key))
+      else setOpenError(describeError(error))
     }
   }
 
@@ -481,6 +527,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     openFile,
     openLog,
     openQueue,
+    openMessage,
     followFile,
     followTab,
     reopenTabAs,

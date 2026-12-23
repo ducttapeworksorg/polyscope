@@ -45,6 +45,7 @@ import type {
   OpenLogOptions,
   OpenOptions,
   OpenedFile,
+  PayloadText,
   S3SourceInfo,
   SolaceSourceInfo,
   SourceInfo,
@@ -57,7 +58,7 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
+import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, messagePathOf, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
 import { defaultSettings, isPositiveWholeNumber, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
@@ -95,7 +96,7 @@ import { createKubernetesLogSource } from './kubernetes-log-source'
 import { createHostKeyStore } from './host-keys'
 import { createIbmMqMessageSource } from './ibm-mq-message-source'
 import { createJournalLogSource, journalHostOver, thisMachine } from './journal-log-source'
-import { languageFor } from './languages'
+import { languageFor, payloadLanguageOf } from './languages'
 import { chunksOf, openLargeFile, readLastLinesBytes, lastLinesOf, type OpenLargeFile } from './large-file'
 import { createLargeFileCache } from './large-file-cache'
 import { searchLargeFile, type LargeFileSearch } from './large-file-search'
@@ -214,6 +215,22 @@ type SolaceSettings = Extract<Target, { type: 'solace' }>
 /** Whether a Source is on AWS, signing in as an S3 Source does. */
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
   settings.type === 's3' || settings.type === 'cloudwatchLogs'
+
+/** A Message's payload decoded as `asked`, or else as detected. */
+function payloadText(bytes: Uint8Array, contentType: string | undefined, asked: TextEncoding | undefined): PayloadText {
+  // One that looks binary is still shown as text.
+  const encoding = asked ?? detectEncoding(bytes) ?? 'utf-8'
+  const content = decode(bytes, encoding)
+  return {
+    state: 'read',
+    size: bytes.length,
+    content,
+    encoding,
+    language: payloadLanguageOf(content, contentType),
+    bytes: Buffer.from(bytes).toString('base64'),
+    ...(contentType !== undefined && { contentType })
+  }
+}
 
 /** What needs a Message Source's settings, in a failure saying what's missing. */
 const brokerWho = { ibmMq: 'An IBM MQ Source', solace: 'A Solace Source' } as const
@@ -1983,6 +2000,29 @@ export function createCore(options: CoreOptions = {}): Core {
         if (!messageSource.peekDetails) throw new CoreError('UNKNOWN', `Its Messages’ details come as it’s Peeked: ${path}`)
         return messageSource.peekDetails(path, messageIds)
       })
+    },
+
+    async openMessage(sourceId, path, messageId, options = {}) {
+      await loaded
+      const encoding = options.encoding === undefined ? undefined : checkEncoding(options.encoding)
+      return withMessageSource(sourceId, path, async (messageSource) => {
+        const peekedAt = Date.now()
+        const { properties, payload, idShared } = await messageSource.readMessage(path, messageId)
+        return {
+          view: 'message',
+          path: messagePathOf(path, messageId),
+          name: messageId,
+          queuePath: path,
+          peekedAt,
+          properties,
+          payload: payload.state === 'read' ? payloadText(payload.bytes, payload.contentType, encoding) : payload,
+          ...(idShared && { idShared })
+        }
+      })
+    },
+
+    async decodePayload({ bytes, contentType }, encoding) {
+      return payloadText(Buffer.from(bytes, 'base64'), contentType, encoding === undefined ? undefined : checkEncoding(encoding))
     },
 
     async rememberFirstNMessages(sourceId, firstNMessages) {

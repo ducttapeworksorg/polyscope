@@ -8,8 +8,9 @@ import { logLevels } from '../log-level'
 import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
-import { MessageList } from './MessageList'
+import { MessageList, type MessageListPlace } from './MessageList'
 import { MessageToolbar } from './MessageToolbar'
+import { MessagePropertiesPanel, OpenedMessageToolbar } from './MessageView'
 import type { TabsModel } from './use-tabs'
 import { Viewer, type ShownLines } from './Viewer'
 
@@ -48,6 +49,8 @@ interface Props {
 export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, children }: Props) {
   const openError = paneActive && model.openError
   const shownLines = useRef<ShownLines | null>(null)
+  // Where each Queue's Message list was left, by tab, so coming back from a Message finds it there.
+  const messageListPlaces = useRef(new Map<string, MessageListPlace>())
   // How many Log Entries of each Log Level each tab's log has, as its viewer last said.
   const [levelCounts, setLevelCounts] = useState<ReadonlyMap<string, LevelCounts>>(new Map())
   const noteLevelCounts = useCallback((key: string, counts: LevelCounts) => setLevelCounts((prev) => new Map(prev).set(key, counts)), [])
@@ -69,6 +72,16 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           <button type="button" className="button button--quiet" disabled={connection.state === 'connecting'} onClick={onReconnect}>
             {t(connection.state === 'connecting' ? 'viewer.reconnecting' : 'viewer.reconnect')}
           </button>
+        </div>
+      )}
+      {activeTab?.messageGone && (
+        <div className="workbench__banner" role="status">
+          <span className="workbench__banner-text">{t('message.gone')}</span>
+        </div>
+      )}
+      {activeTab?.file.view === 'message' && activeTab.file.idShared && (
+        <div className="workbench__banner" role="status">
+          <span className="workbench__banner-text">{t('message.idShared')}</span>
         </div>
       )}
       {activeTab?.logStreamGone && (
@@ -137,6 +150,18 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           onRefresh={() => model.reopenTabAs(activeTab.key)}
         />
       )}
+      {activeTab?.file.view === 'message' && (
+        <>
+          <OpenedMessageToolbar
+            key={`${activeTab.key} toolbar`}
+            tab={activeTab}
+            message={activeTab.file}
+            onToggleWrap={() => model.toggleWrap(activeTab.key)}
+            onRefresh={() => model.reopenTabAs(activeTab.key)}
+          />
+          <MessagePropertiesPanel properties={activeTab.file.properties} />
+        </>
+      )}
       <div
         id={panelId}
         className="viewer"
@@ -165,6 +190,9 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             key={activeTab.key}
             queue={activeTab.file}
             connected={connection.state === 'connected'}
+            onOpen={(messageId, options) => void model.openMessage(activeTab.key, messageId, options)}
+            place={messageListPlaces.current.get(activeTab.key)}
+            onPlace={(place) => void messageListPlaces.current.set(activeTab.key, place)}
             onDetailsNeeded={(messageIds) => model.loadMessageDetails(activeTab.key, messageIds)}
           />
         )}

@@ -13,6 +13,8 @@ import type {
   OpenOptions,
   LogStreamNode,
   MessageDetails,
+  OpenedMessage,
+  PayloadText,
   PeekedQueue,
   SourceInfo,
   SourcePath
@@ -56,8 +58,8 @@ export interface LogFailed {
   message: string
 }
 
-/** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), or a Peeked Queue's Messages. */
-export type TabContent = OpenedFile | PeekedQueue | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
+/** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), a Peeked Queue's Messages, or one Message. */
+export type TabContent = OpenedFile | PeekedQueue | OpenedMessage | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
 
 /** Whether a tab's content is shown in a log view. */
 export const isLog = (content: TabContent): content is LogSnapshot | FileLog | LogTooLarge | LogFailed =>
@@ -106,8 +108,15 @@ export const noEventsNote = ({ source, file }: Pick<OpenTab, 'source' | 'file'>)
   return kind && (kind === 'namespace' ? t('viewer.noEvents') : t('viewer.noEventsOf', { name: file.name }))
 }
 
-/** What a tab is called: its file's or container's name, Events or a pod's or Workload's Events, marked for a Previous Log. */
-export const tabName = ({ source, file }: { source: Pick<SourceInfo, 'type'>; file: { path: SourcePath; name: string; previous?: boolean } }) => {
+/** The end of a long Message ID, whose start may be the same for every Message: a queue manager's always is. */
+export const shortId = (id: string) => (id.length > 20 ? `…${id.slice(-16)}` : id)
+
+/**
+ * What a tab is called: its file's or container's name, Events or a pod's or Workload's Events, marked for a Previous Log,
+ * or its Message's ID, cut short.
+ */
+export const tabName = ({ source, file }: { source: Pick<SourceInfo, 'type'>; file: { view?: TabContent['view']; path: SourcePath; name: string; previous?: boolean } }) => {
+  if (file.view === 'message') return shortId(file.name)
   const events = eventsKind(source, file.path)
   const name =
     events === 'namespace' ? t('logView.events')
@@ -175,6 +184,8 @@ export interface OpenTab {
   hiddenLevels?: LogLevel[]
   /** Set, to the pod's name, when a Kubernetes Files tab's pod turned out to be gone: it shows what was last read from it. */
   podGone?: string
+  /** Set when a Message's tab was refreshed once the Message had left its Queue: it shows what was last Peeked. */
+  messageGone?: true
   /** Set when a log tab's Log Stream (a container, say) turned out to be gone: it shows what was last read from it. */
   logStreamGone?: true
   /**
@@ -495,14 +506,27 @@ function updateTab(ws: Workspace, key: string, change: Partial<OpenTab> | ((tab:
  */
 export function reopenTab(ws: Workspace, key: string, file: TabContent, openAs: OpenOptions = {}): Workspace {
   return updateTab(ws, key, (tab) => {
-    // Read afresh, so from a pod that's there.
-    const { podGone: _, ...reopened } = tab
+    // Read afresh, so from a pod, or a Message, that's there.
+    const { podGone: _, messageGone: __, ...reopened } = tab
     return { ...reopened, file, openAs, pinned: true }
   })
 }
 
 /** Marks a tab as showing what was last read from `pod`, which no longer exists; its content stays. */
 export const markPodGone = (ws: Workspace, key: string, pod: string): Workspace => updateTab(ws, key, { podGone: pod })
+
+/** Marks a Message's tab as showing what was last Peeked of a Message that has since left its Queue. */
+export const markMessageGone = (ws: Workspace, key: string): Workspace => updateTab(ws, key, { messageGone: true })
+
+/** Shows a Message's payload as decoded another way, remembering how for when it's read again, and pins its tab. */
+export const showPayload = (ws: Workspace, key: string, payload: PayloadText, openAs: OpenOptions): Workspace =>
+  updateTab(ws, key, (tab) => (tab.file.view === 'message' ? { ...tab, file: { ...tab.file, payload }, openAs, pinned: true } : tab))
+
+/** The text the editor shows of a file open in it, or of a Message, with its encoding and detected language; undefined for anything else. */
+export const editorTextOf = (file: TabContent): Pick<PayloadText, 'content' | 'encoding' | 'language'> | undefined =>
+  file.view === 'editor' ? file
+  : file.view === 'message' && file.payload.state === 'read' ? file.payload
+  : undefined
 
 /** Marks a log tab as showing what was last read from its Log Stream, which no longer exists; its content stays. */
 export const markLogStreamGone = (ws: Workspace, key: string): Workspace => updateTab(ws, key, { logStreamGone: true })

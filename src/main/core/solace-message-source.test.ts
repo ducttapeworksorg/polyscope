@@ -7,7 +7,7 @@ import { solaceStateOf, testSolaceTarget } from './solace-test-broker'
 
 const capabilities = { peek: false, follow: false, queueDepth: true, messageTime: false }
 /** The Queues tests/solace/broker.sh seeds, which the stand-in has too. */
-const seeded = { queue: 'orders.in', payloads: ['one', 'two', 'three'], emptyQueue: 'orders.empty', deadLetterQueue: 'orders.dead', systemPrefix: '#' }
+const seeded = { queue: 'orders.in', payloads: ['one', 'two', 'three'], properties: {}, missingMessage: 'none', emptyQueue: 'orders.empty', deadLetterQueue: 'orders.dead', systemPrefix: '#' }
 /** So few that SEMP takes several pages to tell of them all. */
 const pageSize = 2
 

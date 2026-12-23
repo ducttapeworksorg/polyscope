@@ -387,9 +387,18 @@ Messages are listed in delivery order, the order MQ would hand them out: on a Qu
 - **Load more**: add the Messages after those shown, as many again.
 - **Refresh**: Peek the Queue again. The list is a snapshot, taken at the time in the toolbar; it never changes by itself, so a Message something has since taken stays listed, and says it's no longer on the Queue if its payload hadn't been read.
 
+### Reading a Message
+
+Click a Message in the list to preview it, or double-click it to keep it open in a tab of its own. Its properties are at the top, and fold away; its payload is below, in the editor, highlighted as JSON or XML if that's what it is. Searching it, wrapping its lines and choosing another encoding or language work as they do for files. The status bar shows its Queue, its ID and its payload's size.
+
+- A Message is open in only one tab at a time: opening it again brings up its tab, in whichever Pane holds it.
+- The tab keeps showing the Message as it was when Peeked, whatever happens to it on the Queue. **Refresh** Peeks it again, and says it's no longer on the Queue if something has taken it since.
+- Its properties are those mqweb tells: its ID, correlation ID, reply-to, expiry, format and whether it's persistent, and from IBM MQ 9.3 its priority and user properties too. mqweb never tells when a Message was put, by whom, or its backout count, so they aren't shown.
+
 Some things can't be shown:
 
-- **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other is listed, and says its payload can't be read; so does a Message with the same ID as an earlier one, as mqweb reads only the first with an ID.
+- **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other opens with only its ID, format and correlation ID, and says its payload can't be read. That goes for every Message the queue manager itself put on the Dead-letter Queue: their format is `MQDEAD`.
+- **All but the first Message with an ID.** An application can give several the same one, and mqweb reads only the first. The list says the others' payloads can't be read, and the first one's tab says there are others.
 - **Queues with `GET(DISABLED)`**, which can't be Peeked. Polyscope says so, rather than show them as empty.
 - **Aliases of anything but a local queue** on the same queue manager.
 

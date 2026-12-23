@@ -6,7 +6,7 @@ import { formatCount, formatSize } from '../i18n/format'
 import { LogEntries, type LevelCounts } from '../log-entries'
 import { followLines, shownContent } from '../log-lines'
 import { editorFontFamily, monaco } from '../monaco'
-import { hiddenLevelsOf, joinLines, largeFileIdsIn, type OpenTab } from '../workspace'
+import { editorTextOf, hiddenLevelsOf, joinLines, largeFileIdsIn, type OpenTab } from '../workspace'
 import { LargeFileViewer, type LargeFilePlace } from './LargeFileViewer'
 
 interface Props {
@@ -44,10 +44,14 @@ export type ShownLines = (key: string) => string[] | null
 
 /**
  * What the editor shows for a tab, or null when it shows something else: a binary file, a log too large to show or
- * that couldn't be read, a Large File, a Queue's Messages.
+ * that couldn't be read, a Large File, a Queue's Messages, a Message whose payload can't be read.
  */
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
   if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages') return null
+  if (file.view === 'message') {
+    const payload = editorTextOf(file)
+    return payload ? { text: payload.content, language: language ?? payload.language } : null
+  }
   if (file.view === 'log') return { text: joinLines(earlierShown(loadedEarlier?.content ?? '', file.timestamps, utc ?? false), shownContent(file, utc ?? false)), language: 'log' }
   return { text: file.content, language: file.view === 'hex' ? 'plaintext' : (language ?? file.language) }
 }
@@ -288,7 +292,7 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
     tellCounts(activeTab.key)
     if (fresh || !entry.detach) followInto(entry, activeTab)
     // Hex dumps never wrap: their columns would break.
-    const wraps = (activeTab.file.view === 'log' || activeTab.file.view === 'editor') && activeTab.wrap
+    const wraps = (activeTab.file.view === 'log' || editorTextOf(activeTab.file) !== undefined) && activeTab.wrap
     editor.updateOptions({ wordWrap: wraps ? 'on' : 'off' })
     if (entry.model.getLanguageId() !== content.language) monaco.editor.setModelLanguage(entry.model, content.language)
     // A log's latest lines are at its end, so that's where it opens, and where new lines take the reader.
@@ -328,9 +332,10 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
   const failed = activeTab?.file.view === 'logFailed' ? activeTab.file : null
   const large = activeTab?.file.view === 'large' ? activeTab.file : null
   const messages = activeTab?.file.view === 'messages'
+  const unreadable = activeTab?.file.view === 'message' && activeTab.file.payload.state === 'unreadable' ? activeTab.file.payload : null
   return (
     <>
-      <div ref={hostRef} className="viewer__editor" hidden={!activeTab || !!binary || tooLarge || !!failed || !!large || messages} data-testid="editor" />
+      <div ref={hostRef} className="viewer__editor" hidden={!activeTab || !!binary || tooLarge || !!failed || !!large || messages || !!unreadable} data-testid="editor" />
       {large && (
         <LargeFileViewer
           key={large.largeFileId}
@@ -354,6 +359,11 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
       {failed && (
         <div className="viewer__empty viewer__binary" role="alert">
           <p>{failed.message}</p>
+        </div>
+      )}
+      {unreadable && (
+        <div className="viewer__empty viewer__binary">
+          <p>{t(unreadable.notText ? 'message.notText' : 'message.unreadable', { message: unreadable.message })}</p>
         </div>
       )}
       {activeTab && binary && (

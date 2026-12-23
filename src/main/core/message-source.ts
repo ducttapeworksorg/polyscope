@@ -1,4 +1,4 @@
-import type { MessageCapabilities, MessageDetails, MessageNode, MessageSummary, SourcePath } from '@shared/core-api'
+import type { MessageCapabilities, MessageDetails, MessageNode, MessageProperties, MessageSummary, SourcePath, UnreadablePayload } from '@shared/core-api'
 
 /** A page of the nodes under a node, with where the next page starts if there are more. */
 export interface MessagePage {
@@ -12,6 +12,15 @@ export interface PeekedPage {
   messages: MessageSummary[]
   /** Peeks the next page; left out on the last. */
   cursor?: string
+}
+
+/** One Message, read whole. */
+export interface ReadMessage {
+  properties: MessageProperties
+  /** Its bytes, with what it says they are, if it does; or why they can't be read. */
+  payload: { state: 'read'; bytes: Uint8Array; contentType?: string } | UnreadablePayload
+  /** Set when others on its Queue have the same ID, which reads only the first of them. */
+  idShared?: true
 }
 
 /**
@@ -43,6 +52,11 @@ export interface MessageSource {
    * as it reads each Message on its own to tell them.
    */
   peekDetails?(path: SourcePath, messageIds: string[]): Promise<MessageDetails[]>
+  /**
+   * Reads one Message on a Queue by its ID, the first with it, leaving it there. Fails with MESSAGE_GONE for one that
+   * isn't on the Queue, and otherwise as `peek` does. A payload that can't be read doesn't fail it.
+   */
+  readMessage(path: SourcePath, messageId: string): Promise<ReadMessage>
   /** Lets go of what the Message Source holds open, once it's no longer used. */
   close?(): void
 }

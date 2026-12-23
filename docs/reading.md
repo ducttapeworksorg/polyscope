@@ -9,7 +9,7 @@ Everything opens read-only in the viewer on the right, in the same editor that p
 - Right-click a tab for **Reload**, **Follow** (for files that can grow), **Close**, **Close Others** and **Close All**.
 - The buttons at the right of the tab bar show or hide the **Minimap**, and **Reload** the active tab.
 
-Each tab carries its Source's Environment colour. The status bar shows the active tab's Environment, Source and path, and for files its size, modified time, encoding and language.
+Each tab carries its Source's Environment colour. The status bar shows the active tab's Environment, Source and path, and for files its size, modified time, encoding and language. For a [Message](sources.md#reading-a-message), it shows the Message's Queue and ID, and its payload's size, encoding and language.
 
 ### Panes
 
@@ -18,7 +18,7 @@ To read two things side by side, say prod's and staging's logs of one service, r
 - Each Pane has its own tab bar, preview tab, **Minimap** and **Reload** buttons, and tab menu. **Close Others** and **Close All** act on that Pane only.
 - The Pane you last clicked or moved into is the active one. Its tab bar has a glint along the top, and the other Pane's active tab is dimmed. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>1</kbd> moves into the first Pane and <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>2</kbd> into the second; with one Pane, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>2</kbd> does nothing.
 - Clicking a file or log in the sidebar, or <kbd>Space</kbd>/<kbd>Enter</kbd> on it, opens it in the active Pane. The status bar describes the active Pane's tab, and the tab shortcuts below act within it.
-- A file or log is open in only one tab at a time. Opening one that's open already, from the sidebar or with **Open to the Side**, brings up its tab in whichever Pane holds it.
+- A file, log or Message is open in only one tab at a time. Opening one that's open already, from the sidebar or with **Open to the Side**, brings up its tab in whichever Pane holds it.
 - To move a tab you already have open to the other Pane, choose **Move to Other Pane** in its menu, or drag it onto the other Pane's tab bar, where it lands where you drop it. With one Pane, **Move to Other Pane** opens a second Pane for it. <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> moves the active tab into a new Pane. A moved tab keeps what it shows, its Follow and its view settings. A preview tab stays one, and the other Pane's own preview tab is kept, as a tab of its own.
 - <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> does nothing when the active tab is its Pane's only tab, or when there are two Panes already; nor does **Move to Other Pane** show on a lone Pane's only tab.
 - A Pane closes as soon as it has no tabs left, moved out or closed, and the other one becomes active. Disconnecting a Source leaves its tabs, and so their Panes, open.
@@ -151,6 +151,7 @@ Polyscope can be used without a mouse. On macOS, use <kbd>⌘</kbd> for the shor
 | Typing a name | Jump to the next row starting with it |
 | <kbd>Space</kbd> | Preview the file or log |
 | <kbd>Enter</kbd> | Open it in a tab of its own |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>PageUp</kbd> <kbd>PageDown</kbd> <kbd>Home</kbd> <kbd>End</kbd> in a Queue's Messages | Move through them; <kbd>Space</kbd> previews one, and <kbd>Enter</kbd> opens it in a tab of its own |
 | <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> | Next / previous tab in the active Pane (also <kbd>Ctrl</kbd>+<kbd>PageDown</kbd> / <kbd>PageUp</kbd>) |
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>W</kbd> or <kbd>Ctrl</kbd>+<kbd>F4</kbd> | Close the active Pane's tab |
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>\</kbd> | Move the active tab into a new Pane |

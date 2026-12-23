@@ -14,6 +14,15 @@ export interface TestMqMessage {
   /** `MQSTR`, text, unless given; mqweb can read no other. */
   format?: string
   correlationId?: string
+  /** As mqweb gives it, e.g. `REPLIES@QM1`; none unless given. */
+  replyTo?: string
+  /** 0 unless given. */
+  priority?: number
+  /** How many milliseconds are left before it expires; it never does unless given. */
+  expiry?: number
+  persistent?: boolean
+  /** Its user properties as version 3 of the API writes them, e.g. `tenant;"eu";string,version;3;integer`; none unless given. */
+  usr?: string
   /** How many times it has been backed out, which mqweb never tells; 0 unless given. */
   backouts?: number
 }
@@ -50,7 +59,7 @@ export interface TestMqwebOptions {
   deadLetterQueue?: string
   /** Whether it asks for a username and password (`mquser`, `passw0rd`), rather than leaving signing in to a TLS front; it does unless told. */
   basicAuth?: boolean
-  /** The version of MQ it comes with; `9.4.2.0` unless given. Before 9.1.3 it can't browse, and before 9.1.5 its API has no version 2. */
+  /** The version of MQ it comes with; `9.4.2.0` unless given. Before 9.1.3 it can't browse, before 9.1.5 its API has no version 2, and before 9.3.0 no version 3. */
   version?: string
 }
 
@@ -109,23 +118,39 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
 
   /** Answers a request of the messaging REST API: a list of a queue's messages, or one browsed by its ID. */
   const browse = (response: ServerResponse, api: string, name: string, what: string, asked: URLSearchParams) => {
-    if (isBefore(1, 3) || (api !== 'v1' && isBefore(1, 5))) return fail(response, noInterface)
+    if (isBefore(1, 3) || (api !== 'v1' && isBefore(1, 5)) || (api === 'v3' && isBefore(3, 0))) return fail(response, noInterface)
     if (server.failingMessaging) return fail(response, server.failingMessaging)
     const asNamed = server.queues.find((queue) => queue.name === name)
     if (!asNamed) return fail(response, noQueue(name))
     const queue = asNamed.type === 'alias' && asNamed.targetType !== 'topic' ? server.queues.find((other) => other.name === asNamed.target) : asNamed
     if (!queue || (queue.type ?? 'local') !== 'local') return fail(response, { status: 400, msgId: 'MQWB0312E', message: `The queue type '${name}' is unsupported for this type of request.`, reasonCode: 2045 })
     const waiting = asNamed.inhibitGet || queue.inhibitGet ? [] : (queue.messages ?? [])
+    // Version 3 writes IDs with a prefix, and takes them only so.
+    const prefix = api === 'v3' ? 'ID:' : ''
+    const askedId = asked.get('messageId')
+    if (askedId !== null && !askedId.startsWith(prefix)) return fail(response, { status: 400, msgId: 'MQWB0300E', message: `The message ID '${askedId}' is invalid.` })
+    const withId = waiting.filter((message) => askedId === null || prefix + idOf(message) === askedId)
     if (what === 'messagelist') {
       const limit = Number(asked.get('limit') ?? 10)
-      const listed = waiting.slice(0, limit).map((message) => ({ format: message.format ?? 'MQSTR', messageId: idOf(message), ...(message.correlationId && { correlationId: message.correlationId }) }))
+      const listed = withId.slice(0, limit).map((message) => ({ format: message.format ?? 'MQSTR', messageId: prefix + idOf(message), ...(message.correlationId && { correlationId: prefix + message.correlationId }) }))
       return send(response, 200, { messages: listed })
     }
-    const message = waiting.find((message) => idOf(message) === asked.get('messageId'))
+    const [message] = withId
     if (!message) return response.writeHead(204, { 'content-type': 'text/plain; charset=utf-8' }).end()
     if ((message.format ?? 'MQSTR') !== 'MQSTR') return fail(response, { status: 501, msgId: 'MQWB0309E', message: 'The received or browsed message type is unsupported by the mqweb server.' })
     const payload = Buffer.from(message.payload)
-    response.writeHead(200, { 'content-type': 'text/plain;charset=utf-8', 'content-length': payload.length, 'ibm-mq-md-messageid': idOf(message) }).end(payload)
+    response
+      .writeHead(200, {
+        'content-type': 'text/plain;charset=utf-8',
+        'content-length': payload.length,
+        'ibm-mq-md-messageid': prefix + idOf(message),
+        'ibm-mq-md-expiry': message.expiry ?? 'unlimited',
+        'ibm-mq-md-persistence': message.persistent ? 'persistent' : 'nonPersistent',
+        ...(message.correlationId && { 'ibm-mq-md-correlationid': prefix + message.correlationId }),
+        ...(message.replyTo && { 'ibm-mq-md-replyto': message.replyTo }),
+        ...(api === 'v3' && { 'ibm-mq-md-priority': message.priority ?? 0, ...(message.usr && { 'ibm-mq-usr': message.usr }) })
+      })
+      .end(payload)
   }
 
   // Every ID a queue manager makes starts with the same 16 bytes.
@@ -150,7 +175,7 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
         return fail(response, { status: 401, msgId: 'MQWB0105E', message: 'HTTP basic authentication failed.' })
       }
     }
-    const [, api, itsQmgr, browsed, browsing] = /^\/ibmmq\/rest\/(v[12])\/messaging\/qmgr\/([^/]+)\/queue\/([^/]+)\/(messagelist|message)$/.exec(pathname) ?? []
+    const [, api, itsQmgr, browsed, browsing] = /^\/ibmmq\/rest\/(v[123])\/messaging\/qmgr\/([^/]+)\/queue\/([^/]+)\/(messagelist|message)$/.exec(pathname) ?? []
     if (api && browsed && browsing && itsQmgr === queueManager && method === 'GET') return browse(response, api, decodeURIComponent(browsed), browsing, searchParams)
     if (pathname === '/ibmmq/rest/v1/admin/installation') {
       return server.failingVersion ? fail(response, server.failingVersion) : send(response, 200, { installation: [{ name: 'Installation1', version, platform: 'unix' }] })

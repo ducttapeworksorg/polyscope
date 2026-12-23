@@ -17,6 +17,8 @@ describe('a fake Message Source', () => {
         messageSource,
         queue: 'orders.in',
         payloads: ['first', 'second', 'third'],
+        properties: { correlationId: 'c-first', userProperties: [{ name: 'tenant', value: 'eu', type: 'string' }] },
+        missingMessage: 'id-other',
         emptyQueue: 'payments/eu',
         untouched: async () => messageSource.stateOf('orders.in'),
         deadLetterQueue: 'orders.dead',

@@ -89,3 +89,23 @@ export function languageFor(fileName: string): LanguageId {
   }
   return 'plaintext'
 }
+
+const isJson = (text: string) => {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The language of a Message's payload, which has no name to go by: what its content type says, or else what it looks like. */
+export function payloadLanguageOf(text: string, contentType = ''): LanguageId {
+  const type = contentType.split(';')[0]!.trim().toLowerCase()
+  if (/[/+]json$/.test(type)) return 'json'
+  if (/[/+]xml$/.test(type)) return 'xml'
+  const trimmed = text.trim()
+  if (/^[{[]/.test(trimmed) && isJson(trimmed)) return 'json'
+  if (/^<[?!\p{L}_]/u.test(trimmed) && trimmed.endsWith('>')) return 'xml'
+  return 'plaintext'
+}

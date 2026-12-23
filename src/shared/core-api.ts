@@ -943,6 +943,19 @@ export function queueNameOf(path: SourcePath): string | undefined {
   }
 }
 
+/**
+ * The path of a Message on the Queue at `queuePath`, telling it from every other in its Source: it isn't in the tree, but
+ * is what its tab is of.
+ */
+export const messagePathOf = (queuePath: SourcePath, messageId: string): SourcePath => `${queuePath}/${encodeURIComponent(messageId)}`
+
+/** The Message whose path `path` is, as messagePathOf gives it; undefined for any other path. */
+export function messageAt(path: SourcePath): { queuePath: SourcePath; messageId: string } | undefined {
+  const end = path.lastIndexOf('/')
+  const queuePath = path.slice(0, Math.max(end, 0))
+  return queueNameOf(queuePath) === undefined ? undefined : { queuePath, messageId: decodeURIComponent(path.slice(end + 1)) }
+}
+
 /** A Message on a Queue, as a Message list shows it. */
 export interface MessageSummary {
   /** Its ID on the broker, which isn't promised to be unique: an application may set it. */
@@ -970,6 +983,46 @@ export type MessageDetails =
   | { state: 'unreadable'; message: string }
   /** It has left the Queue since the Queue was Peeked. */
   | { state: 'gone' }
+
+/** One of the properties an application put on a Message for itself. */
+export interface UserProperty {
+  name: string
+  /** As its broker writes it. */
+  value: string
+  /** What its broker calls its type, e.g. `string` or `integer`; left out when it doesn't say. */
+  type?: string
+}
+
+/** What a Message says beside its payload. Whatever its broker doesn't tell is left out, never made up. */
+export interface MessageProperties {
+  id: string
+  /** What the application says it answers or belongs with. */
+  correlationId?: string
+  /** Where an answer to it is wanted, e.g. MQ's `REPLIES@QM1`. */
+  replyTo?: string
+  /** The higher, the sooner it's delivered. */
+  priority?: number
+  /** Milliseconds since the epoch at which the broker drops it if nothing has taken it, or that it never does. */
+  expiresAt?: number | 'never'
+  /** Whether it outlives its broker restarting. */
+  persistent?: boolean
+  /** How many times it was delivered, or got, and came back: MQ's backout count, Solace's redelivery count. */
+  redeliveryCount?: number
+  /** Milliseconds since the epoch at which it was put on the Queue; only from a Source Type whose Messages tell. */
+  time?: number
+  /** What the broker calls its payload's format, e.g. MQ's `MQSTR`. */
+  format?: string
+  /** In the order its broker gives them; left out when it doesn't tell them, or there are none. */
+  userProperties?: UserProperty[]
+}
+
+/** Why a Message's payload can't be read. */
+export interface UnreadablePayload {
+  state: 'unreadable'
+  /** Set when that's because it isn't text, which is all its broker's API gives: an MQ Message, through mqweb. */
+  notText?: true
+  message: string
+}
 
 /** The most characters of a Message's payload a preview has. */
 export const messagePreviewLength = 200
@@ -1001,6 +1054,39 @@ export interface PeekedQueue {
   peekedAt: number
   /** Whether its Source Type's Messages tell when they were put, so its Message list shows it. */
   offersTime: boolean
+}
+
+/** A Message's payload, as text. */
+export interface PayloadText {
+  state: 'read'
+  /** In bytes. */
+  size: number
+  content: string
+  /** How the bytes were decoded into `content`. */
+  encoding: TextEncoding
+  /** By its content type, or else by what it looks like: JSON, XML or plain text. */
+  language: LanguageId
+  /** The payload itself, in base64: kept to decode it another way (see decodePayload), as the broker may have it no longer. */
+  bytes: string
+  /** What the broker says it is, e.g. `application/json`; left out when it doesn't. */
+  contentType?: string
+}
+
+/** One Message on a Queue, as it was when it was Peeked. */
+export interface OpenedMessage {
+  view: 'message'
+  /** Its own path, as messagePathOf gives it. */
+  path: SourcePath
+  /** Its ID. */
+  name: string
+  /** Its Queue's path in its Source's tree. */
+  queuePath: SourcePath
+  /** Milliseconds since the epoch at which it was Peeked. */
+  peekedAt: number
+  properties: MessageProperties
+  payload: PayloadText | UnreadablePayload
+  /** Set when others on its Queue have the same ID: this is the first of them, the only one that can be read. */
+  idShared?: true
 }
 
 export type TreeNode = EntryNode | LogNode | MessageNode | ErrorNode | MoreNode | FoldedNode
@@ -1493,6 +1579,8 @@ export type CoreErrorCode =
   | 'QUEUE_PEEKING_DISABLED'
   | 'NOT_A_QUEUE'
   | 'INVALID_MESSAGE_COUNT'
+  /** A Message that's no longer on the Queue it was Peeked on: something has taken it, or it expired. */
+  | 'MESSAGE_GONE'
   /** More Messages' details asked for at once than messageDetailsLimit. */
   | 'TOO_MANY_MESSAGES'
   /** A TLS connection that failed for another reason than the server's certificate, like a server that doesn't speak TLS. */
@@ -1629,6 +1717,13 @@ export interface CoreApi {
    * messageDetailsLimit of them, as each is read on its own.
    */
   peekDetails(sourceId: string, path: SourcePath, messageIds: string[]): Promise<MessageDetails[]>
+  /**
+   * Peeks one Message on a Queue, by its ID: its properties and payload, or why its payload can't be read. It isn't
+   * taken (ADR 0011). Fails with MESSAGE_GONE once it's no longer on the Queue, and otherwise as peekQueue does.
+   */
+  openMessage(sourceId: string, path: SourcePath, messageId: string, options?: Pick<OpenOptions, 'encoding'>): Promise<OpenedMessage>
+  /** An opened Message's payload decoded as `encoding`, or as detected when left out, without asking its broker again. */
+  decodePayload(payload: Pick<PayloadText, 'bytes' | 'contentType'>, encoding?: TextEncoding): Promise<PayloadText>
   /** Remembers the "First N Messages" for a Source's Message lists; null forgets it, going back to the Settings default. */
   rememberFirstNMessages(sourceId: string, firstNMessages: number | null): Promise<void>
   /** The profiles in the local AWS config and credentials files, by name, `default` first; none if there are no such files. */
@@ -1718,6 +1813,8 @@ export const coreMethods: readonly CoreMethod[] = [
   'rememberLastNLines',
   'peekQueue',
   'peekDetails',
+  'openMessage',
+  'decodePayload',
   'rememberFirstNMessages',
   'listAwsProfiles',
   'awsProfileRegion',
