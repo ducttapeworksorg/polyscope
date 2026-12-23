@@ -2,8 +2,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import type { NewSolaceSource, QueueNode, TreeNode } from '@shared/core-api'
-import { queuePathOf, queuesPath } from '@shared/core-api'
+import type { FollowEvent, NewSolaceSource, QueueNode, TreeNode } from '@shared/core-api'
+import { queuePathOf, queuesPath, topicPathOf, topicsPath } from '@shared/core-api'
 import { createCore } from './core'
 import { createSecretStore } from './secret-store'
 import { sempUnauthorized, startTestSemp, type TestSemp, type TestSempOptions } from './semp-test-server'
@@ -62,6 +62,7 @@ describe('adding a Solace Source', () => {
       messageVpn: 'orders',
       queueList: 'semp',
       queueNames: [],
+      topics: [],
       auth: 'password',
       user: 'viewer',
       passwordSet: true,
@@ -502,6 +503,43 @@ describe('a Solace Source with a SEMP login that Peeks', () => {
     ])
     expect(solclient.sessions()[0]!['clientName']).toMatch(/^polyscope\/[0-9a-f-]+$/)
     await expect(core.testConnection({ ...withCertificate, messaging: { ...withCertificate.messaging!, keyFile: files.ca } })).rejects.toMatchObject({ code: 'CERTIFICATE_UNREADABLE' })
+  })
+})
+
+describe('a Solace Source’s Topic Subscriptions', () => {
+  it('are kept as given, each once, and listed in a group that Following them needs Solace’s client for', async () => {
+    await sempWith()
+    const solclient = await installTestSolclient(dir, { queues: [] })
+    const core = createCore()
+    const source = await core.addSource(settings({ messaging: { host: 'tcp://solace.test:55555', ...testClientUser }, topics: [' orders/> ', '', 'payments/*/failed', 'orders/>'] }))
+    expect(source).toMatchObject({ topics: ['orders/>', 'payments/*/failed'] })
+
+    expect(namesOf(await core.connect(source.id))).toEqual(['queues', 'topics'])
+    const orders = { kind: 'topic', name: 'orders/>', path: topicPathOf('orders/>') }
+    expect((await core.expand(source.id, topicsPath))[0]).toEqual({ ...orders, unfollowable: true })
+    await expect(core.followTopic(source.id, orders.path)).rejects.toMatchObject({ code: 'SOLACE_CLIENT_REQUIRED' })
+
+    await core.updateSettings({ solclientjsPath: solclient.folder })
+    expect((await core.expand(source.id, topicsPath))[0]).toEqual(orders)
+    const updates: FollowEvent[] = []
+    core.onFollowEvent((event) => updates.push(event))
+    const { followId } = await core.followTopic(source.id, orders.path)
+    solclient.publish('orders/new', { payload: 'one' })
+    await expect.poll(() => updates).toEqual([{ followId, kind: 'messages', messages: [expect.objectContaining({ topic: 'orders/new', details: { state: 'read', size: 3, preview: 'one' } })] }])
+    solclient.dropFollows()
+    await expect.poll(() => updates.at(-1)).toEqual({ followId, kind: 'ended', reason: 'connectionLost' })
+
+    await core.followTopic(source.id, orders.path)
+    await core.disconnect(source.id)
+    await expect.poll(() => solclient.heldForClients()).toEqual([])
+    expect(solclient.taken()).toEqual([])
+  })
+
+  it('have no group while there are none, and none can be Followed', async () => {
+    await sempWith()
+    const core = createCore()
+    const { id } = await core.addSource(settings())
+    expect(namesOf(await core.connect(id))).toEqual(['queues'])
   })
 })
 

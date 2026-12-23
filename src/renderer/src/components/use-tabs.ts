@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { messageDetailsLimit, messagePathOf, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo, type SourcePath } from '@shared/core-api'
+import { messageDetailsLimit, messagePathOf, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo, type SourcePath, type TopicNode } from '@shared/core-api'
 import { core, CoreCallError, describeError } from '../core-client'
 import { createFollowFeed } from '../follow-feed'
 import type { LogLevel } from '../log-level'
@@ -8,6 +8,7 @@ import { targetOf } from '../source-target'
 import { sinceTimeOf, type SinceChoice } from '../since'
 import {
   activateTab,
+  addCaughtMessages,
   addEarlierLines,
   addMessageDetails,
   addPeekedPage,
@@ -17,8 +18,10 @@ import {
   activeTabOf,
   emptyWorkspace,
   endFollow,
+  endTopicFollow,
   findTab,
   followIdsOf,
+  followTopicAgain,
   isLog,
   isSameMessage,
   largeFileIdsOf,
@@ -40,6 +43,9 @@ import {
   setOpenAs,
   showPayload,
   toggleLevel as toggleTabLevel,
+  topicListIdsOf,
+  topicListOf,
+  topicFollowIdsOf,
   type LogFailed,
   type LogShown,
   type LogTooLarge,
@@ -47,7 +53,7 @@ import {
   type TabContent,
   type Workspace
 } from '../workspace'
-import type { MessageListPlace } from './MessageList'
+import type { MessageListPlace } from './MessageGrid'
 import { nodeKey } from './SourceTree'
 
 interface Options {
@@ -74,7 +80,7 @@ export function useTabs({ onSourcesChanged }: Options) {
   // As last rendered, for what a call finds changed once it's answered.
   const latestWorkspace = useRef(workspace)
   latestWorkspace.current = workspace
-  // Where each Queue's Message list was left, by tab, so coming back from a Message finds it there, in whichever Pane.
+  // Where each Queue's or Topic Subscription's Message list was left, by tab, so coming back from a Message finds it there, in whichever Pane.
   const messageListPlaces = useRef(new Map<string, MessageListPlace>())
   // Files and logs being opened, by tab key, so a double-click's second click waits for the first instead of reading again.
   const pendingOpens = useRef(new Map<string, Promise<TabContent>>())
@@ -100,6 +106,12 @@ export function useTabs({ onSourcesChanged }: Options) {
   // Likewise the Large Files, to close those they no longer have.
   const shownLargeFiles = useRef(new Set<string>())
 
+  // And the lists of caught Messages, to close those they no longer have.
+  const shownTopicLists = useRef(new Set<string>())
+  // The Follows whose caught Messages go to their tabs' lists, and the tabs whose Topic Subscription is being Followed again.
+  const listedFollows = useRef(new Set<string>())
+  const followingAgain = useRef(new Set<string>())
+
   const activeTab = activeTabOf(workspace)
 
   // A Follow that ends by itself (its container finished or is gone, its Source disconnected…) leaves its tab showing
@@ -113,6 +125,18 @@ export function useTabs({ onSourcesChanged }: Options) {
       }),
     []
   )
+
+  // What a Followed Topic Subscription catches goes to its tab's list, whether or not the tab is shown, and so does a mark where it ends by itself.
+  useEffect(() => {
+    for (const followId of topicFollowIdsOf(workspace)) {
+      if (listedFollows.current.has(followId)) continue
+      listedFollows.current.add(followId)
+      followFeed.attach(followId, (update) => {
+        if (update.kind === 'messages') setWorkspace((ws) => addCaughtMessages(ws, followId, update.messages))
+        if (update.kind === 'ended') setWorkspace((ws) => endTopicFollow(ws, followId, update.reason === 'connectionLost' ? 'connectionLost' : 'disconnected', Date.now()))
+      })
+    }
+  }, [workspace, followFeed])
 
   // A Follow no tab has any more (its tab closed, turned off, replaced on reopening) is stopped.
   useEffect(() => {
@@ -137,6 +161,15 @@ export function useTabs({ onSourcesChanged }: Options) {
       if (!current.has(largeFileId)) void core.closeLargeFile(largeFileId).catch(() => undefined)
     }
     shownLargeFiles.current = current
+  }, [workspace])
+
+  // A list of caught Messages no tab has any more is let go.
+  useEffect(() => {
+    const current = topicListIdsOf(workspace)
+    for (const topicListId of shownTopicLists.current) {
+      if (!current.has(topicListId)) void core.closeTopicList(topicListId).catch(() => undefined)
+    }
+    shownTopicLists.current = current
   }, [workspace])
 
   /** Tabs follow a rename of their Source, but close when it's deleted or now points somewhere else. */
@@ -203,6 +236,23 @@ export function useTabs({ onSourcesChanged }: Options) {
   const openQueue = (source: SourceInfo, node: Pick<QueueNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
     openInTab(source, node, options, () => core.peekQueue(source.id, node.path))
 
+  /** Opens a Topic Subscription, saved or not, Following it. */
+  const openTopic = (source: SourceInfo, node: Pick<TopicNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
+    openInTab(source, node, options, async () => topicListOf(await core.followTopic(source.id, node.path)))
+
+  /** Opens a Message the Topic Subscription a tab lists caught, pinning that tab, as the Messages it lists can't be got again. */
+  const openCaughtMessage = async (listKey: string, messageId: string) => {
+    const list = findTab(workspace, listKey)
+    if (list?.file.view !== 'topic') return
+    const { topicListId, path, name } = list.file
+    setWorkspace((ws) => pinTab(ws, listKey))
+    await openCaughtMessageIn(list.source, topicListId, messageId, { path, name })
+  }
+
+  /** Opens a Message from a list of those the Topic Subscription `topic` caught, whether or not a tab here lists it: in a tab of its own every time. */
+  const openCaughtMessageIn = (source: SourceInfo, topicListId: string, messageId: string, topic: Pick<TopicNode, 'path' | 'name'>) =>
+    openInTab(source, { path: `${topic.path}#${crypto.randomUUID()}`, name: topic.name }, { pinned: true }, () => core.openCaughtMessage(topicListId, messageId))
+
   /** Opens a Message of the Queue a tab lists, pinning that tab, as opening from it is working with it. */
   const openMessage = async (listKey: string, messageId: string, options?: OpenInTabOptions) => {
     const list = findTab(workspace, listKey)
@@ -246,6 +296,8 @@ export function useTabs({ onSourcesChanged }: Options) {
     try {
       const file = await readForOpening(key, read)
       if (latestOpen.current === key) setWorkspace((ws) => openWhere(ws, { key, source, file }, { pinned }))
+      // Overtaken: its list is shown nowhere.
+      else if (file.view === 'topic') void core.closeTopicList(file.topicListId).catch(() => undefined)
     } catch (error) {
       if (latestOpen.current === key) setOpenError(describeError(error))
     } finally {
@@ -263,6 +315,8 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (!tab) return
     if (isLog(tab.file)) return reopenLog(key)
     if (tab.file.view === 'messages') return peekAgain(key)
+    // It's live, and what it caught can't be got again.
+    if (tab.file.view === 'topic') return
     if (tab.file.view === 'message') {
       if (!openAs) return readMessageAgain(key)
       const pretty = tab.openAs?.pretty
@@ -360,6 +414,8 @@ export function useTabs({ onSourcesChanged }: Options) {
     const tab = findTab(workspace, key)
     if (tab?.file.view !== 'message') return
     const { queuePath, name } = tab.file
+    // One a Topic Subscription caught isn't anywhere to be Peeked again.
+    if (queuePath === undefined) return
     const shown = tab.file
     const isLatest = startFetch(key)
     setOpenError(null)
@@ -467,9 +523,35 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (tab) void followFile(tab.source, tab.file)
   }
 
-  /** Turns a log tab's Follow on (fetching its lines afresh to follow on from) or off, keeping what it shows. */
+  /** Stops a tab's Topic Subscription's Follow, marking where in its list, or Follows it again, adding to the list. */
+  const toggleTopicFollow = async (key: string) => {
+    const tab = findTab(workspace, key)
+    if (tab?.file.view !== 'topic') return
+    const { source, follow, file } = tab
+    setOpenError(null)
+    if (follow) {
+      // It first tells of what it had caught, held back or not.
+      await core.stopFollow(follow.followId).catch(() => undefined)
+      return setWorkspace((ws) => endTopicFollow(ws, follow.followId, 'stopped', Date.now()))
+    }
+    if (followingAgain.current.has(key)) return
+    followingAgain.current.add(key)
+    try {
+      const followed = await core.followTopic(source.id, file.path, { topicListId: file.topicListId })
+      // Closed meanwhile: its list was let go of as it was, so what this started isn't shown anywhere.
+      if (!findTab(latestWorkspace.current, key)) return void core.closeTopicList(followed.topicListId).catch(() => undefined)
+      setWorkspace((ws) => followTopicAgain(ws, key, followed))
+    } catch (error) {
+      setOpenError(describeError(error))
+    } finally {
+      followingAgain.current.delete(key)
+    }
+  }
+
+  /** Turns a tab's Follow on (fetching a log's lines afresh to follow on from) or off, keeping what it shows. */
   const toggleFollow = (key: string) => {
     const tab = findTab(workspace, key)
+    if (tab?.file.view === 'topic') return void toggleTopicFollow(key)
     if (tab?.follow) setWorkspace((ws) => setLogView(ws, key, { follow: undefined }))
     else void reopenLog(key, {}, true)
   }
@@ -495,7 +577,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     void reopenLog(key, {}, true, logShownBy(tab) === 'podEvents' ? 'log' : 'podEvents')
   }
 
-  /** Pauses a log tab's Follow, holding its new lines back, or resumes it, showing them. */
+  /** Pauses a tab's Follow, holding its new lines or Messages back, or resumes it, showing them. */
   const togglePause = (key: string) => {
     const follow = findTab(workspace, key)?.follow
     if (!follow) return
@@ -564,6 +646,9 @@ export function useTabs({ onSourcesChanged }: Options) {
     openFile,
     openLog,
     openQueue,
+    openTopic,
+    openCaughtMessage,
+    openCaughtMessageIn,
     openMessage,
     openMessageOn,
     messageListPlaces: messageListPlaces.current,

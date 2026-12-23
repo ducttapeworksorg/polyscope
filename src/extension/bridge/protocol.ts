@@ -8,24 +8,26 @@ import type { PolyscopeBridge } from '../../preload/bridge'
 
 /** What a webview asks the extension host to open, and where it was in the tree. */
 export interface OpenRequest {
-  /** A file, a Log Stream, a Followed file, a Queue, to Peek, or a Message on one. */
-  kind: 'file' | 'log' | 'follow' | 'queue' | 'message'
+  /** A file, a Log Stream, a Followed file, a Queue, to Peek, a Topic Subscription, to Follow, or a Message on a Queue or caught by a Topic Subscription. */
+  kind: 'file' | 'log' | 'follow' | 'queue' | 'topic' | 'message' | 'caughtMessage'
   sourceId: string
-  /** A Message's is as messagePathOf gives it. */
+  /** A Queue's Message's is as messagePathOf gives it; a caught one's, its Topic Subscription's. */
   path: SourcePath
-  /** The file's name, the container's for a Log Stream, the Queue's, or the Message's ID, cut short. */
+  /** The file's name, the container's for a Log Stream, the Queue's or Topic Subscription's, or the Message's ID, cut short. */
   name: string
   /** Opened in a tab of its own rather than the preview tab. */
   pinned: boolean
   /** A file opened in VS Code's editor even if it's a Large File, as the Large File Viewer's "open anyway" asks. */
   inEditor?: boolean
+  /** A caught Message: the list that keeps it, and its ID there. */
+  caught?: { topicListId: string; messageId: string }
 }
 
 /** `window.polyscope` in a webview: the desktop app's bridge, plus asking the extension host to open things. */
 export interface ExtensionBridge extends PolyscopeBridge {
   /** Opens the extension's VS Code settings, such as `polyscope.ownViewer`. */
   openExtensionSettings(): Promise<void>
-  /** Opens a file, Log Stream, Follow, Queue or Message wherever the extension host decides. */
+  /** Opens a file, Log Stream, Follow, Queue, Topic Subscription or Message wherever the extension host decides. */
   open(request: OpenRequest): Promise<void>
   /** Names a viewer tab anew, say once its log view switches to a Previous Log; the sidebar has no title of its own to change. */
   retitle(title: string): Promise<void>

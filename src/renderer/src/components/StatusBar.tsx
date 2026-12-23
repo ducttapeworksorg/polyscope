@@ -40,7 +40,7 @@ interface OpenPicker {
 
 /**
  * Facts about the active tab: its Environment and where it's from, then a file's size, modified time,
- * encoding and language, a Message's payload's size, encoding and language, or how many lines of a Log Stream, or Messages of a Queue, are shown. The app's own update and version end it.
+ * encoding and language, a Message's payload's size, encoding and language, or how many lines of a Log Stream, or Messages of a Queue or Topic Subscription, are shown. The app's own update and version end it.
  */
 export function StatusBar({ activeTab, environment, onPickEncoding, onPickLanguage, logLineCount, update, version }: Props) {
   const [picker, setPicker] = useState<OpenPicker | null>(null)
@@ -60,6 +60,10 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
   }
   const { source, file, openAs } = activeTab
   const { Icon, fullPath } = uiFor(source.type)
+  // The ID its application gave a caught Message, which has no other, isn't in its path.
+  const caughtId = file.view === 'message' && file.queuePath === undefined ? file.properties.applicationMessageId : undefined
+  const where = [fullPath(source, file.path), caughtId].filter(Boolean).join(' ')
+  const messageCount = file.view === 'messages' ? file.messages.length : file.view === 'topic' ? file.rows.filter(({ kind }) => kind === 'message').length : undefined
   const text = editorTextOf(file)
   const language = text ? (activeTab.language ?? text.language) : null
   const size = file.view === 'message' ? (file.payload.state === 'unreadable' ? undefined : file.payload.size) : 'size' in file ? file.size : undefined
@@ -94,15 +98,15 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
         {source.name}
       </span>
       {/* Where the file really is, like user@host:/var/log/app.log for an SSH Files Source. */}
-      <span className="statusbar__item statusbar__item--path">{fullPath(source, file.path)}</span>
+      <span className="statusbar__item statusbar__item--path">{where}</span>
       {isLog(file) ? (
         <>
           <span className="statusbar__item statusbar__item--end">{file.view === 'log' && (logLineCount === undefined ? lineCount(file.content) : lineCountLabel(logLineCount))}</span>
           <span className="statusbar__item">{languageName('log')}</span>
         </>
-      ) : file.view === 'messages' ? (
+      ) : file.view === 'messages' || file.view === 'topic' ? (
         <span className="statusbar__item statusbar__item--end">
-          {file.messages.length === 1 ? t('status.oneMessage') : t('status.messages', { count: formatCount(file.messages.length) })}
+          {messageCount === 1 ? t('status.oneMessage') : t('status.messages', { count: formatCount(messageCount ?? 0) })}
         </span>
       ) : (
         <>
@@ -218,7 +222,7 @@ function statusEncoding({ file }: OpenTab) {
   const text = editorTextOf(file)
   if (text) return encodingLabel(text.encoding)
   if (file.view === 'message' && file.payload.state === 'hex') return hexLabel(file.payload.shownLength, file.payload.size)
-  if (isLog(file) || file.view === 'messages' || file.view === 'message' || file.view === 'editor') return ''
+  if (isLog(file) || file.view === 'messages' || file.view === 'topic' || file.view === 'message' || file.view === 'editor') return ''
   if (file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
   return hexLabel(file.shownLength, file.contentLength)

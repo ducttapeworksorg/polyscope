@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type MessageProperties, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
-import type { MessageSource } from './message-source'
+import { queuePathOf, queuesPath, topicPathOf, topicsPath, type MessageCapabilities, type MessageNode, type MessageProperties, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
+import type { CaughtMessage, MessageSource } from './message-source'
 
 export interface MessageContractSubject {
   messageSource: MessageSource
@@ -23,6 +23,21 @@ export interface MessageContractSubject {
   deadLetterQueue: string
   /** What the names of the broker's own system queues, which it has some of, start with. */
   systemPrefix: string
+  /** Needed from one that can Follow Topic Subscriptions. */
+  topics?: {
+    /** Those saved on the Source. */
+    saved: string[]
+    /** One with a wildcard, saved or not, that nothing but `publish` publishes to; two topics it covers, and one it doesn't. */
+    pattern: string
+    covered: [string, string]
+    other: string
+    /** Topic Subscriptions that would share Messages with an application, so take some from it. */
+    shared: string[]
+    /** Publishes text, as an application does; settled once the broker has it. */
+    publish(topic: string, payload: string): Promise<void>
+    /** What the broker holds for the clients connected to it: their connections, subscriptions, and any endpoint made for one. */
+    heldForClients(): Promise<string[]>
+  }
 }
 
 /** Every node under a node, listed a page at a time. */
@@ -125,6 +140,80 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
         await expect(messageSource.listPage(path), path).rejects.toMatchObject({ code: 'NOT_FOUND' })
       }
     })
+
+    if (!capabilities.follow) {
+      it('offers no Topic Subscriptions, and refuses to Follow one, if it has any', async () => {
+        const { messageSource } = await subject()
+        expect((await listAll(messageSource, '')).filter((node) => node.kind === 'messageGroup' && node.of === 'topics')).toEqual([])
+        if (messageSource.followTopic) await expect(messageSource.followTopic(topicPathOf('any'), () => undefined)).rejects.toMatchObject({ code: expect.stringMatching(/./) })
+      })
+    } else {
+      const following = async () => {
+        const { messageSource, topics } = await subject()
+        const caught: CaughtMessage[] = []
+        return { messageSource, topics: topics!, caught, payloads: () => caught.map(({ bytes }) => new TextDecoder().decode(bytes)), follow: (topic: string) => messageSource.followTopic!(topicPathOf(topic), (message) => caught.push(message)) }
+      }
+
+      it('has a group of its saved Topic Subscriptions under its root, as they were saved', async () => {
+        const { messageSource, topics } = await following()
+        expect(await listAll(messageSource, '')).toContainEqual({ kind: 'messageGroup', of: 'topics', name: 'topics', path: 'topics' })
+        expect(await listAll(messageSource, topicsPath)).toEqual(topics.saved.map((name) => ({ kind: 'topic', name, path: topicPathOf(name) })))
+        await expect(messageSource.listPage(topicPathOf(topics.saved[0]!))).rejects.toMatchObject({ code: 'NOT_A_FOLDER' })
+        await expect(messageSource.listPage(topicPathOf('no/such'))).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      })
+
+      it('Follows a Topic Subscription: what’s published to it from then on, in order, with its topic, and nothing else', async () => {
+        const { messageSource, topics, caught, payloads, follow } = await following()
+        const [first, second] = topics.covered
+        await topics.publish(first, 'before')
+        const { stop } = await follow(topics.pattern)
+        await topics.publish(topics.other, 'elsewhere')
+        for (let i = 1; i <= 20; i++) await topics.publish(i % 2 ? first : second, `message ${i}`)
+
+        await expect.poll(payloads, { timeout: 5_000 }).toEqual(Array.from({ length: 20 }, (_, i) => `message ${i + 1}`))
+        expect(caught.slice(0, 2).map(({ topic }) => topic)).toEqual([first, second])
+        stop()
+        messageSource.close?.()
+      })
+
+      it('really stops: a stopped Follow gets nothing more, while another goes on', async () => {
+        const { messageSource, topics, payloads, follow } = await following()
+        const [topic] = topics.covered
+        const others: string[] = []
+        const { stop } = await follow(topics.pattern)
+        await messageSource.followTopic!(topicPathOf(topic), ({ bytes }) => others.push(new TextDecoder().decode(bytes)))
+        await topics.publish(topic, 'one')
+        await expect.poll(payloads, { timeout: 5_000 }).toEqual(['one'])
+        stop()
+        await topics.publish(topic, 'two')
+        await expect.poll(() => others, { timeout: 5_000 }).toEqual(['one', 'two'])
+        expect(payloads()).toEqual(['one'])
+        messageSource.close?.()
+      })
+
+      it('leaves no subscription or endpoint on the broker once it’s stopped, or closed, which ends its Follows', async () => {
+        const { messageSource, topics, follow } = await following()
+        const before = await topics.heldForClients()
+        const added = async () => (await topics.heldForClients()).filter((held) => !before.includes(held))
+        const stopped = await follow(topics.pattern)
+        expect(await added()).not.toEqual([])
+        stopped.stop()
+        await expect.poll(added, { timeout: 10_000 }).toEqual([])
+
+        const { ended } = await follow(topics.pattern)
+        messageSource.close?.()
+        await ended
+        await expect.poll(added, { timeout: 10_000 }).toEqual([])
+      })
+
+      it('refuses a Topic Subscription shared among applications, and what isn’t one', async () => {
+        const { messageSource, topics, follow } = await following()
+        for (const shared of topics.shared) await expect(follow(shared), shared).rejects.toMatchObject({ code: 'TOPIC_SUBSCRIPTION_SHARED' })
+        for (const path of ['', topicsPath, queuesPath, queuePathOf('any'), 'nope']) {
+          await expect(messageSource.followTopic!(path, () => undefined), path).rejects.toMatchObject({ code: 'NOT_A_TOPIC_SUBSCRIPTION' })
+        }
+      })
+    }
 
     if (!capabilities.peek) {
       it('refuses to Peek, rather than showing no Messages', async () => {

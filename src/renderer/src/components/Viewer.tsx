@@ -45,10 +45,10 @@ export type ShownLines = (key: string) => string[] | null
 
 /**
  * What the editor shows for a tab, or null when it shows something else: a binary file, a log too large to show or
- * that couldn't be read, a Large File, a Queue's Messages, a Message whose payload can't be read.
+ * that couldn't be read, a Large File, a Queue's or Topic Subscription's Messages, a Message whose payload can't be read.
  */
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
-  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages') return null
+  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages' || file.view === 'topic') return null
   if (file.view === 'message') {
     if (file.payload.state === 'hex') return { text: file.payload.content, language: 'plaintext' }
     const payload = editorTextOf(file)
@@ -229,7 +229,8 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
     let entry = models.get(activeTab.key)
     if (!entry) {
       const { source, file } = activeTab
-      const uri = monaco.Uri.from({ scheme: 'polyscope', authority: source.id, path: `/${file.path}` })
+      // Told apart by the tab too: a caught Message may be open in several.
+      const uri = monaco.Uri.from({ scheme: 'polyscope', authority: source.id, path: `/${file.path}`, fragment: activeTab.key })
       const entries = entriesOf(content.text, content.language, activeTab)
       const text = entries ? entries.shown.join('\n') : content.text
       entry = { model: monaco.editor.createModel(text, content.language, uri), file, viewState: null, earlier: activeTab.loadedEarlier?.content ?? '', entries, hidden }
@@ -333,7 +334,7 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
   const tooLarge = activeTab?.file.view === 'logTooLarge'
   const failed = activeTab?.file.view === 'logFailed' ? activeTab.file : null
   const large = activeTab?.file.view === 'large' ? activeTab.file : null
-  const messages = activeTab?.file.view === 'messages'
+  const messages = activeTab?.file.view === 'messages' || activeTab?.file.view === 'topic'
   const unreadable = activeTab?.file.view === 'message' && activeTab.file.payload.state === 'unreadable' ? activeTab.file.payload : null
   return (
     <>

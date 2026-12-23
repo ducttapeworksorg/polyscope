@@ -9,7 +9,7 @@ import {
   type MouseEvent,
   type ReactNode
 } from 'react'
-import { isMessageSource } from '@shared/core-api'
+import { isMessageSource, topicsPath } from '@shared/core-api'
 import type {
   ConnectionState,
   ContainerRole,
@@ -25,6 +25,7 @@ import type {
   ReadyCount,
   SourceInfo,
   SourcePath,
+  TopicNode,
   TreeNode
 } from '@shared/core-api'
 import type { Theme } from '@shared/settings'
@@ -35,7 +36,7 @@ import { uiFor } from '../source-types'
 import { eventsOfRow, followsFiles } from '../workspace'
 import type { MenuItem } from './ContextMenu'
 import { EnvironmentBadge } from './EnvironmentBadge'
-import { ChevronIcon, ContainerIcon, KeyIcon, QueueIcon, ReloadIcon, WarningIcon } from './icons'
+import { ChevronIcon, ContainerIcon, KeyIcon, PlusIcon, QueueIcon, ReloadIcon, TopicIcon, WarningIcon } from './icons'
 import { KubernetesIcon } from './KubernetesIcon'
 import { MaterialIcon } from './MaterialIcon'
 
@@ -63,8 +64,12 @@ interface Props {
   onOpenLog(source: SourceInfo, node: LogStreamNode, options?: { pinned: boolean }): void
   /** Opens a Queue, Peeking it, in the preview tab, or in a tab of its own when pinned; without it, Queues don't open. */
   onOpenQueue?(source: SourceInfo, node: QueueNode, options?: { pinned: boolean }): void
-  /** Opens a file, Log Stream or Queue to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode): void
+  /** Opens a saved Topic Subscription, Following it, in the preview tab, or in a tab of its own when pinned; without it, they don't open. */
+  onOpenTopic?(source: SourceInfo, node: TopicNode, options?: { pinned: boolean }): void
+  /** Asks for a one-off Topic Subscription of the Source to Follow; without it, the tree offers none. */
+  onFollowTopic?(source: SourceInfo): void
+  /** Opens a file, Log Stream, Queue or Topic Subscription to the side, in another Pane; without it, the tree offers no "Open to the Side". */
+  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode | TopicNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */
@@ -78,7 +83,7 @@ interface Props {
   theme: Theme
 }
 
-/** One of a Source's actions, offered as an icon button on its row. */
+/** An action of a Source's, or of its group of Topic Subscriptions, offered as an icon button on its row. */
 export interface SourceAction {
   label: string
   icon: ReactNode
@@ -86,6 +91,28 @@ export interface SourceAction {
   /** Destructive, like Delete: tinted as a warning under the pointer. */
   danger?: boolean
 }
+
+const stop = (event: { stopPropagation(): void }) => event.stopPropagation()
+
+/** A row's actions as buttons at its end. They're the row's own controls: using one neither toggles, selects nor drags the row. */
+const actionButtonsOf = (actions: SourceAction[]) => (
+  <span className="tree-row__actions" onClick={stop} onDoubleClick={stop} onKeyDown={stop}>
+    {actions.map((action) => (
+      <button
+        key={action.label}
+        type="button"
+        className={`icon-button ${action.danger ? 'icon-button--danger' : ''}`}
+        aria-label={action.label}
+        title={action.label}
+        draggable={false}
+        onDragStart={(event) => event.preventDefault()}
+        onClick={action.onSelect}
+      >
+        {action.icon}
+      </button>
+    ))}
+  </span>
+)
 
 export const nodeKey = (sourceId: string, path: SourcePath) => `${sourceId}:${path}`
 
@@ -99,7 +126,7 @@ type More =
 type ShownNode = EntryNode | LogNode | MessageNode
 
 const isLogNode = (node: ShownNode): node is LogNode => node.kind === 'group' || node.kind === 'logStream'
-const isMessageNode = (node: ShownNode): node is MessageNode => node.kind === 'messageGroup' || node.kind === 'queue'
+const isMessageNode = (node: ShownNode): node is MessageNode => node.kind === 'messageGroup' || node.kind === 'queue' || node.kind === 'topic'
 
 /** Whether a Log Source's node opens its log rather than expanding: a Log Stream without children. */
 const opensLog = (node: LogNode): node is LogStreamNode => node.kind === 'logStream' && !node.hasChildren
@@ -179,7 +206,7 @@ function useNow(ticking: boolean) {
 }
 
 export function SourceTree(props: Props) {
-  const { source, connection, onConnect, sourceActions, onContextMenu, selectedKey, onSelect, onOpenFile, onOpenLog, onOpenQueue, onOpenToSide, onFollowFile, onSaveFile } = props
+  const { source, connection, onConnect, sourceActions, onContextMenu, selectedKey, onSelect, onOpenFile, onOpenLog, onOpenQueue, onOpenTopic, onFollowTopic, onOpenToSide, onFollowFile, onSaveFile } = props
   const { sourceRowProps, treeProps, showDetails, theme, environment, onTrustHostKey } = props
   const now = useNow(showDetails)
   const id = useId()
@@ -562,8 +589,8 @@ export function SourceTree(props: Props) {
     return <MaterialIcon icon="folder" theme={theme} open={expanded.has(node.path)} />
   }
 
-  /** "Open to the Side" for a file, Log Stream or Queue, if offered. */
-  const toSideItems = (node: EntryNode | LogStreamNode | QueueNode): MenuItem[] =>
+  /** "Open to the Side" for a file, Log Stream, Queue or Topic Subscription, if offered. */
+  const toSideItems = (node: EntryNode | LogStreamNode | QueueNode | TopicNode): MenuItem[] =>
     onOpenToSide ? [{ label: t('tree.openToSide'), onSelect: () => onOpenToSide(source, node) }] : []
 
   /** Opens a Log Stream's log, from its row or a row standing in for it. */
@@ -646,17 +673,31 @@ export function SourceTree(props: Props) {
     return row({ ...common, folder: true, onActivate: () => toggle(node.path, shown.path) })
   }
 
-  /** A Message Source's node: a group expands like a folder; a Queue opens its Message list, or says why it can't be Peeked. */
+  /** A Message Source's node: a group expands like a folder; a Queue opens its Message list, and a Topic
+   * Subscription the list of Messages it catches, or says why it can't. The group of Topic Subscriptions offers a one-off one. */
   const messageRow = (node: MessageNode, depth: number) => {
     const common = { path: node.path, depth, extra: { title: tooltip(node) } }
     if (node.kind === 'messageGroup') {
+      const oneOff = node.of === 'topics' && onFollowTopic ? [{ label: t('followTopic.action'), icon: <PlusIcon />, onSelect: () => onFollowTopic(source) }] : []
       return row({
         ...common,
         label: t(`messageGroup.${node.of}`),
         folder: true,
         icon: <MaterialIcon icon="folder" theme={theme} open={expanded.has(node.path)} />,
         onActivate: () => toggle(node.path),
-        menuItems: [{ label: t('sourceActions.refresh'), onSelect: () => refreshNode(node.path) }]
+        menuItems: [...oneOff, { label: t('sourceActions.refresh'), onSelect: () => refreshNode(node.path) }],
+        ...(oneOff.length && { actions: actionButtonsOf(oneOff) })
+      })
+    }
+    if (node.kind === 'topic') {
+      return row({
+        ...common,
+        label: node.name,
+        folder: false,
+        icon: <TopicIcon />,
+        onActivate: () => onOpenTopic?.(source, node),
+        ...(onOpenTopic && { onDoubleActivate: () => onOpenTopic(source, node, { pinned: true }) }),
+        menuItems: [...(onOpenTopic && !node.unfollowable ? toSideItems(node) : []), copyItem(t('tree.copyName'), node.name)]
       })
     }
     return row({
@@ -683,7 +724,8 @@ export function SourceTree(props: Props) {
 
   /** What an empty listing says: a namespace or node of a Log Source has no folders to be empty. */
   const emptyNote = (path: SourcePath) =>
-    source.type === 'kubernetesFiles' && !path && !rootFolded ? 'tree.noPods'
+    path === topicsPath && isMessageSource(source) ? 'tree.noTopics'
+    : source.type === 'kubernetesFiles' && !path && !rootFolded ? 'tree.noPods'
     : source.type === 'dockerLogs' && !path ? 'tree.noContainers'
     : source.type === 'cloudwatchLogs' && !path ? 'tree.noLogGroups'
     : source.type === 'systemdJournal' && !path ? 'tree.noUnits'
@@ -810,26 +852,6 @@ export function SourceTree(props: Props) {
     ...(hostKey && onTrustHostKey ? [{ label: t('sourceActions.trustHostKey'), icon: <KeyIcon />, onSelect: () => void trustHostKey(hostKey) }] : []),
     ...sourceActions
   ]
-  // The buttons are the row's own controls: using one neither toggles, selects nor drags the row.
-  const stop = (event: { stopPropagation(): void }) => event.stopPropagation()
-  const actionButtons = (
-    <span className="tree-row__actions" onClick={stop} onDoubleClick={stop} onKeyDown={stop}>
-      {actions.map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          className={`icon-button ${action.danger ? 'icon-button--danger' : ''}`}
-          aria-label={action.label}
-          title={action.label}
-          draggable={false}
-          onDragStart={(event) => event.preventDefault()}
-          onClick={action.onSelect}
-        >
-          {action.icon}
-        </button>
-      ))}
-    </span>
-  )
 
   const { Icon } = uiFor(source.type)
   const connectError = connection.state === 'error' ? t('tree.connectFailed', { message: describeFailure(connection) }) : null
@@ -876,7 +898,7 @@ export function SourceTree(props: Props) {
         onActivate: () => void toggleSource(),
         status,
         badge: badges,
-        actions: actionButtons,
+        actions: actionButtonsOf(actions),
         labelledBy: [`${id}-label`, tlsOff && `${id}-tls`, environment && `${id}-badge`].filter(Boolean).join(' '),
         className: `tree-row--source ${connectError ? 'is-error' : ''}`,
         extra: { ...sourceRowProps, title: connectError ?? foldedTooltip }

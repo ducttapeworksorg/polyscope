@@ -2,18 +2,18 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
-import { queuePathOf, queuesPath } from '@shared/core-api'
-import type { MessageSource } from './message-source'
+import { queuePathOf, queuesPath, topicPathOf } from '@shared/core-api'
+import type { CaughtMessage, MessageSource } from './message-source'
 import { describeMessageSourceContract } from './message-source-contract'
 import { startTestSemp, type TestSemp } from './semp-test-server'
 import { createSolaceMessageSource, type SempTarget, type SolaceTarget } from './solace-message-source'
-import { realSolclient, serveSolaceTls, solaceClientsOf, solaceStateOf, takeAndGiveBack, testMessagingTarget, testSempTarget, testSolaceBroker } from './solace-test-broker'
+import { publishToSolace, realSolclient, serveSolaceTls, solaceClientsOf, solaceHeldForClients, solaceStateOf, subscribeToSolace, takeAndGiveBack, testMessagingTarget, testSempTarget, testSolaceBroker } from './solace-test-broker'
 import { loadSolclient } from './solclient'
 import { installTestSolclient, testClientUser, type TestSolaceMessage } from './solclient-test-package'
 import { startMutualTlsFront, startTlsFront } from './test-network'
 
 const listing = { peek: false, follow: false, queueDepth: true, messageTime: true }
-const peeking = { ...listing, peek: true }
+const peeking = { ...listing, peek: true, follow: true }
 const naming = { ...peeking, queueDepth: false }
 /** The Queues tests/solace/broker.sh seeds, which the stand-in has too. */
 const seeded = {
@@ -24,6 +24,14 @@ const seeded = {
   emptyQueue: 'orders.empty',
   deadLetterQueue: 'orders.dead',
   systemPrefix: '#'
+}
+/** The Topic Subscriptions the contract's Source has saved, and those it Follows. */
+const followed = {
+  saved: ['orders/eu', 'contract/>'],
+  pattern: 'contract/>',
+  covered: ['contract/new', 'contract/eu/new'] as [string, string],
+  other: 'elsewhere/new',
+  shared: ['#share/app/contract/>', '#noexport/#share/app/contract/>']
 }
 /** So few that SEMP takes several pages to tell of them all. */
 const pageSize = 2
@@ -53,7 +61,7 @@ describe('Solace against stand-ins', () => {
     })
     dir = await mkdtemp(join(tmpdir(), 'polyscope-solclient-'))
     const messages = seeded.payloads.map((payload, i): TestSolaceMessage => ({ id: `rmid1:0-0-0-${i + 1}`, payload, time: Date.UTC(2026, 11, 1, 9, i), correlationId: 'c-1' }))
-    solclient = await installTestSolclient(dir, { queues: [{ name: 'orders.in', messages }, { name: 'orders.empty' }, { name: 'orders.dead' }] })
+    solclient = await installTestSolclient(dir, { queues: [{ name: 'orders.in', messages }, { name: 'orders.empty' }, { name: 'orders.dead' }], forbiddenTopics: ['secret/x'] })
   })
 
   afterAll(async () => {
@@ -65,13 +73,57 @@ describe('Solace against stand-ins', () => {
 
   const sempTarget = (): SempTarget => ({ host: semp.url, messageVpn: 'default', signIn: { user: semp.user, password: semp.password }, verifyTls: true, proxyUrl: '' })
   const messaging = async () => ({ host: 'tcp://solace.test:55555', messageVpn: 'default', signIn: testClientUser, verifyTls: true })
+  const topics = { ...followed, publish: async (topic: string, payload: string) => solclient.publish(topic, { payload }), heldForClients: async () => solclient.heldForClients() }
   // SEMP tells how deep a queue is, and a read of it changes nothing, as the requests are checked to be; the client's calls are too.
   const untouched = async () => ({ depth: semp.queues.find(({ name }) => name === seeded.queue)?.depth ?? 0, deliveries: [0, 0, 0] })
   const subject = (target: Omit<SolaceTarget, 'client'>, client: SolaceTarget['client']) => createSolaceMessageSource({ ...target, client }, { pageSize })
 
   describeMessageSourceContract('Solace with only SEMP', listing, async () => ({ messageSource: subject({ queues: { semp: sempTarget() } }, noClient), untouched, ...seeded }))
-  describeMessageSourceContract('Solace with SEMP and its client', peeking, async () => ({ messageSource: subject({ queues: { semp: sempTarget() }, messaging }, clientIn(dir)), untouched, ...seeded }))
-  describeMessageSourceContract('Solace with only its client', naming, async () => ({ messageSource: subject({ queues: named, messaging }, clientIn(dir)), untouched, ...seededNamed }))
+  describeMessageSourceContract('Solace with SEMP and its client', peeking, async () => ({ messageSource: subject({ queues: { semp: sempTarget() }, messaging, topics: followed.saved }, clientIn(dir)), untouched, topics, ...seeded }))
+  describeMessageSourceContract('Solace with only its client', naming, async () => ({ messageSource: subject({ queues: named, messaging, topics: followed.saved }, clientIn(dir)), untouched, topics, ...seededNamed }))
+
+  /** A Topic Subscription Followed with the stand-in, and what it catches. */
+  const following = async (topic: string) => {
+    const source = subject({ queues: named, messaging }, clientIn(dir))
+    onTestFinished(() => source.close())
+    const caught: CaughtMessage[] = []
+    const follow = await source.followTopic(topicPathOf(topic), (message) => caught.push(message))
+    return { source, caught, follow }
+  }
+
+  it('gives a caught Message all its publisher said, but no ID, nor anything a direct Message doesn’t tell', async () => {
+    const { caught } = await following('told/*')
+    solclient.publish('told/x', { payload: '{"order":1}', contentType: 'application/json', correlationId: 'c-9', applicationMessageId: 'app-1', time: 1_000, userProperties: { tenant: 'eu' } })
+    await expect.poll(() => caught.length).toBe(1)
+    expect(caught[0]).toEqual({
+      topic: 'told/x',
+      properties: { correlationId: 'c-9', applicationMessageId: 'app-1', time: 1_000, format: 'TEXT', userProperties: [{ name: 'tenant', value: 'eu', type: 'string' }] },
+      bytes: Buffer.from('{"order":1}'),
+      contentType: 'application/json'
+    })
+  })
+
+  it('subscribes at the lowest priority, so that a Message for one subscriber goes to an application', async () => {
+    await following('any')
+    expect(solclient.sessions().at(-1)).toMatchObject({ subscriberLocalPriority: 4, subscriberNetworkPriority: 4, reconnectRetries: 0 })
+  })
+
+  it('ends a Follow whose connection drops, and Follows again over a new one', async () => {
+    const { source, follow, caught } = await following('dropped')
+    solclient.dropFollows()
+    await follow.ended
+    await source.followTopic(topicPathOf('dropped'), (message) => caught.push(message))
+    solclient.publish('dropped', { payload: 'again' })
+    await expect.poll(() => caught.length).toBe(1)
+  })
+
+  it.each([
+    ['one the client username may not subscribe to', 'secret/x', 'SOLACE_SUBSCRIBE_NOT_PERMITTED'],
+    ['one that’s no topic', 'a//b', 'INVALID_TOPIC_SUBSCRIPTION']
+  ])('says what’s wrong with %s, leaving no connection open', async (_, topic, code) => {
+    await expect(following(topic)).rejects.toMatchObject({ code })
+    await expect.poll(() => solclient.heldForClients()).toEqual([])
+  })
 })
 
 describe.skipIf(!testSempTarget)('Solace against the test broker', { timeout: 30_000 }, () => {
@@ -82,12 +134,13 @@ describe.skipIf(!testSempTarget)('Solace against the test broker', { timeout: 30
     opened.push(source)
     return source
   }
-  const whole = () => subject({ queues: { semp: testSempTarget! }, messaging: async () => testMessagingTarget! })
+  const whole = () => subject({ queues: { semp: testSempTarget! }, messaging: async () => testMessagingTarget!, topics: followed.saved })
+  const topics = { ...followed, publish: publishToSolace, heldForClients: solaceHeldForClients }
   afterAll(() => opened.forEach((source) => source.close?.()))
 
   describeMessageSourceContract('Solace with only SEMP', listing, async () => ({ messageSource: subject({ queues: { semp: testSempTarget! } }, noClient), untouched, ...seeded }))
-  describeMessageSourceContract('Solace with SEMP and its client', peeking, async () => ({ messageSource: whole(), untouched, ...seeded }))
-  describeMessageSourceContract('Solace with only its client', naming, async () => ({ messageSource: subject({ queues: named, messaging: async () => testMessagingTarget! }), untouched, ...seededNamed }))
+  describeMessageSourceContract('Solace with SEMP and its client', peeking, async () => ({ messageSource: whole(), untouched, topics, ...seeded }))
+  describeMessageSourceContract('Solace with only its client', naming, async () => ({ messageSource: subject({ queues: named, messaging: async () => testMessagingTarget!, topics: followed.saved }), untouched, topics, ...seededNamed }))
 
   it('lists the VPN’s Queues in order, without the broker’s own but its default Dead-letter Queue', async () => {
     const queue = (name: string, depth = 0, deadLetter = false) => ({ kind: 'queue', name, path: queuePathOf(name), depth, ...(deadLetter && { deadLetter }) })
@@ -155,6 +208,25 @@ describe.skipIf(!testSempTarget)('Solace against the test broker', { timeout: 30
     const source = subject({ queues: named, messaging: async () => ({ ...testMessagingTarget!, signIn: { user: 'direct', password: testSolaceBroker!.password } }) })
     await source.checkAccess()
     await expect(source.peek(queuePathOf('orders.in'), { count: 1 })).rejects.toMatchObject({ code: 'SOLACE_GUARANTEED_REQUIRED' })
+  })
+
+  it('catches a Message for only one subscriber just when no application would get it', async () => {
+    const applications: string[] = []
+    const [stopApp, source, caught] = [await subscribeToSolace('one/only', (payload) => applications.push(payload)), whole(), [] as string[]]
+    onTestFinished(stopApp)
+    await source.followTopic(topicPathOf('one/>'), ({ bytes }) => caught.push(Buffer.from(bytes).toString()))
+    for (let i = 0; i < 10; i++) await publishToSolace('one/only', `${i}`, { deliverToOne: true })
+    await publishToSolace('one/other', 'last')
+    await expect.poll(() => caught.at(-1), { timeout: 5_000 }).toBe('last')
+    expect(caught).toEqual(['last'])
+    await expect.poll(() => applications.length).toBe(10)
+  })
+
+  it('says what’s wrong with a Topic Subscription the broker can’t take, or the client username may not make', async () => {
+    const follow = (topic: string, source = whole()) => source.followTopic(topicPathOf(topic), () => undefined)
+    await expect(follow('a//b')).rejects.toMatchObject({ code: 'INVALID_TOPIC_SUBSCRIPTION' })
+    await expect(follow('x'.repeat(251))).rejects.toMatchObject({ code: 'INVALID_TOPIC_SUBSCRIPTION' })
+    await expect(follow('secret/x')).rejects.toMatchObject({ code: 'SOLACE_SUBSCRIBE_NOT_PERMITTED' })
   })
 
   it('Peeks over TLS once the broker’s CA is trusted, with a password or a client certificate', async () => {

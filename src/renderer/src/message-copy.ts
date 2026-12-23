@@ -7,7 +7,7 @@ const longestName = 100
 const extensions: Record<string, string> = { json: 'json', xml: 'xml' }
 
 /**
- * What "Save a copy…" of a Message saves: the name it suggests, the Message's ID with what its payload is, say
+ * What "Save a copy…" of a Message saves: the name it suggests, the Message's ID, or topic if it was caught without one, with what its payload is, say
  * `order-1.json`, and its payload's bytes, never as pretty-printed, with its properties if asked; null for one whose
  * payload can't be read.
  */

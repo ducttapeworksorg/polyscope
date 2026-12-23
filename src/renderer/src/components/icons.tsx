@@ -161,6 +161,14 @@ export const QueueIcon = () => (
   </svg>
 )
 
+/** Waves from a point, for a Topic Subscription. */
+export const TopicIcon = () => (
+  <svg {...base}>
+    <path d="M3.25 12.75h.01" />
+    <path d="M3.25 8.25a4.5 4.5 0 0 1 4.5 4.5M3.25 3.75a9 9 0 0 1 9 9" />
+  </svg>
+)
+
 /** An envelope, for one Message on a Queue. */
 export const MessageIcon = () => (
   <svg {...base}>

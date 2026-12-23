@@ -25,7 +25,8 @@ const fields: { key: NumberSetting; unit: number; section: 'files' | 'logs' | 'm
   { key: 'openAnywayLimit', unit: MB, section: 'files' },
   { key: 'cacheSizeCap', unit: MB, section: 'files' },
   { key: 'defaultLastNLines', unit: 1, section: 'logs' },
-  { key: 'defaultFirstNMessages', unit: 1, section: 'messages' }
+  { key: 'defaultFirstNMessages', unit: 1, section: 'messages' },
+  { key: 'lastNMessages', unit: 1, section: 'messages' }
 ]
 
 /** A typed whole number, or NaN for anything else (which the shared rules then reject). */

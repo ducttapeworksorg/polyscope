@@ -5,7 +5,8 @@
 #
 # The tests sign in as `viewer`, a management user who may only read the Message VPN `default`; and as `outsider`, one with
 # access to no Message VPN. Both have the password it prints, as do three client usernames, which SEMP doesn't know: `app`,
-# which owns the Queues; `reader`, which may only browse them, but for `secret.in`, which it may not even do that to; and
+# which owns the Queues; `reader`, which may only browse them, but for `secret.in`, which it may not even do that to, and
+# subscribe to any topic but those under `secret/`; and
 # `direct`, whose client profile doesn't let it receive guaranteed Messages, which those on a Queue are.
 set -eu
 
@@ -59,7 +60,9 @@ queue() { config POST /queues "{\"queueName\":\"$1\",\"owner\":\"app\",\"permiss
 
 config PATCH '' '{"authenticationBasicType":"internal"}'
 config POST /clientUsernames "{\"clientUsername\":\"app\",\"password\":\"$password\",\"enabled\":true}"
-config POST /clientUsernames "{\"clientUsername\":\"reader\",\"password\":\"$password\",\"enabled\":true}"
+config POST /aclProfiles '{"aclProfileName":"reader","clientConnectDefaultAction":"allow","publishTopicDefaultAction":"disallow","subscribeTopicDefaultAction":"allow"}'
+config POST /aclProfiles/reader/subscribeTopicExceptions '{"subscribeTopicException":"secret/>","subscribeTopicExceptionSyntax":"smf"}'
+config POST /clientUsernames "{\"clientUsername\":\"reader\",\"password\":\"$password\",\"aclProfileName\":\"reader\",\"enabled\":true}"
 config POST /clientProfiles '{"clientProfileName":"direct","allowGuaranteedMsgReceiveEnabled":false}'
 config POST /clientUsernames "{\"clientUsername\":\"direct\",\"password\":\"$password\",\"clientProfileName\":\"direct\",\"enabled\":true}"
 queue '#DEAD_MSG_QUEUE'

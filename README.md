@@ -33,7 +33,7 @@ It runs on Windows, macOS and Linux, and [inside VS Code](#in-vs-code). Find out
 | **CloudWatch Logs** | The log groups of an AWS region, each opening as one log of all its streams, or stream by stream, without calling any API billed per use | An AWS profile (SSO included), or access keys |
 | **systemd Journal** | The journal of every system unit that has logged on a Linux host, with its active state, read over SSH or on this machine | Over SSH, as SSH Files does; on this machine, your own user |
 | **IBM MQ** | The Queues of a queue manager, with how many Messages are waiting on each and the Dead-letter Queue marked, and the Messages on them, read without taking any, through its mqweb server | A user and password, or a client certificate |
-| **Solace PubSub+** | The Queues of a Message VPN, with how many Messages are waiting on each and the Dead-letter Queues marked, and the Messages on them, Peeked and never taken | A SEMP (management) login to list Queues; to open them, a client username and Solace's `solclientjs`, which you install |
+| **Solace PubSub+** | The Queues of a Message VPN, with how many Messages are waiting on each and the Dead-letter Queues marked, and the Messages on them, Peeked and never taken; and the Messages published to its topics, Followed live | A SEMP (management) login to list Queues; to open them and Follow topics, a client username and Solace's `solclientjs`, which you install |
 
 ## Quick start
 

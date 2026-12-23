@@ -8,6 +8,8 @@ import {
   isMessageSource,
   messageAt,
   queueNameOf,
+  topicOf,
+  topicsPath,
   type AwsAuth,
   type AzureBlobAuth,
   type AzureBlobSourceInfo,
@@ -1198,10 +1200,30 @@ function useSolaceClientSet() {
   return isSet
 }
 
-/** The Message VPN a Solace Source shows, how it knows its Queues, and how it signs in to Peek them. */
+/** Names typed one to a line. */
+function LinesField({ label, hint, value, onChange }: { label: MessageKey; hint: MessageKey; value: string[]; onChange(value: string[]): void }) {
+  const id = useId()
+  return (
+    <div className="field">
+      <label className="field__label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <textarea
+        id={id}
+        className="field__input field__input--path field__input--lines"
+        rows={4}
+        value={value.join('\n')}
+        onChange={(e) => onChange(e.target.value.split('\n'))}
+        spellCheck={false}
+      />
+      <span className="field__hint">{t(hint)}</span>
+    </div>
+  )
+}
+
+/** The Message VPN a Solace Source shows, how it knows its Queues, how it signs in to Peek them and Follow Topic Subscriptions, and those it has saved. */
 function SolaceFields({ value, onChange, editing }: FieldsProps<SolaceSettings>) {
   const queuesId = useId()
-  const namesId = useId()
   const clientSet = useSolaceClientSet()
   const queueList = value.queueList ?? 'semp'
   const messaging = value.messaging ?? { host: '' }
@@ -1236,20 +1258,7 @@ function SolaceFields({ value, onChange, editing }: FieldsProps<SolaceSettings>)
           <BrokerSignInFields value={value} onChange={set} hint="solaceSource.auth.hint" {...(stored?.queueList === 'semp' && { stored })} />
         </>
       ) : (
-        <div className="field">
-          <label className="field__label" htmlFor={namesId}>
-            {t('solaceSource.queueNames')}
-          </label>
-          <textarea
-            id={namesId}
-            className="field__input field__input--path field__input--lines"
-            rows={4}
-            value={(value.queueNames ?? []).join('\n')}
-            onChange={(e) => set({ queueNames: e.target.value.split('\n') })}
-            spellCheck={false}
-          />
-          <span className="field__hint">{t('solaceSource.queueNames.hint')}</span>
-        </div>
+        <LinesField label="solaceSource.queueNames" hint="solaceSource.queueNames.hint" value={value.queueNames ?? []} onChange={(queueNames) => set({ queueNames })} />
       )}
       <fieldset className="field-group">
         <legend className="field-group__title">{t('solaceSource.messaging')}</legend>
@@ -1264,6 +1273,7 @@ function SolaceFields({ value, onChange, editing }: FieldsProps<SolaceSettings>)
           password="solaceSource.clientPassword"
           {...(stored?.messaging && { stored: stored.messaging })}
         />
+        <LinesField label="solaceSource.topics" hint="solaceSource.topics.hint" value={value.topics ?? []} onChange={(topics) => set({ topics })} />
       </fieldset>
       <BrokerTrustFields value={value} onChange={set} />
       {queueList === 'semp' && <ProxyField value={value.proxyUrl ?? ''} onChange={(proxyUrl) => set({ proxyUrl })} />}
@@ -1271,12 +1281,14 @@ function SolaceFields({ value, onChange, editing }: FieldsProps<SolaceSettings>)
   )
 }
 
-/** Where a Message Source's node or Message is: `broker`, the part of its broker the Source shows, then its Queue's name, and a Message's ID. */
+/** Where a Message Source's node or Message is: `broker`, the part of its broker the Source shows, then its Queue's name, and a Message's ID, or its Topic Subscription, whose caught Messages are under it. */
 function queuePath(broker: string, path: SourcePath) {
   if (!path) return broker
   const message = messageAt(path)
   if (message) return `${broker}: ${queueNameOf(message.queuePath)} ${message.messageId}`
-  return `${broker}: ${queueNameOf(path) ?? t('messageGroup.queues')}`
+  const topic = topicOf(path) ?? topicOf(path.slice(0, path.lastIndexOf('/')))
+  if (topic !== undefined) return `${broker}: ${topic}`
+  return `${broker}: ${queueNameOf(path) ?? t(path === topicsPath ? 'messageGroup.topics' : 'messageGroup.queues')}`
 }
 
 /** Where a Source path is in its bucket, as an `s3://` URL. */
@@ -1530,12 +1542,13 @@ export const sourceTypeUi: SourceTypeUis = {
     label: 'sourceType.solace',
     hint: 'sourceType.solace.hint',
     Icon: SolaceIcon,
-    blank: () => ({ type: 'solace', messageVpn: '', queueList: 'semp', queueNames: [], messaging: blankMessaging(), ...blankBroker() }),
-    settingsOf: ({ messageVpn, queueList, queueNames, messaging, ...source }) => ({
+    blank: () => ({ type: 'solace', messageVpn: '', queueList: 'semp', queueNames: [], topics: [], messaging: blankMessaging(), ...blankBroker() }),
+    settingsOf: ({ messageVpn, queueList, queueNames, topics, messaging, ...source }) => ({
       type: 'solace',
       messageVpn,
       queueList,
       queueNames,
+      topics,
       messaging: { ...blankMessaging(), ...(messaging && { host: messaging.host, auth: messaging.auth, user: messaging.user, certFile: messaging.certFile, keyFile: messaging.keyFile }) },
       ...brokerSettingsOf(source)
     }),

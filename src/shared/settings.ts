@@ -18,7 +18,9 @@ export interface Settings {
   defaultLastNLines: number
   /** How many Messages Peeking a Queue shows at first, and Load more adds, unless its Source remembers another number. */
   defaultFirstNMessages: number
-  /** The folder of the `solclientjs` the user installed, or the one `npm i` was run in, for Peeking Solace Queues; blank for none. */
+  /** How many of the latest Messages a Followed Topic Subscription's list keeps. */
+  lastNMessages: number
+  /** The folder of the `solclientjs` the user installed, or the one `npm i` was run in, for Peeking Solace Queues and Following Topic Subscriptions; blank for none. */
   solclientjsPath: string
   theme: Theme
   /** Whether tree rows show their size and modified time; toggled from the sidebar. */
@@ -34,7 +36,7 @@ export type NumberSetting = Exclude<keyof Settings, 'solclientjsPath' | 'theme' 
 /** The limits measured in bytes, which have to agree with one another. */
 export const sizeSettings = ['largeFileThreshold', 'openAnywayLimit', 'cacheSizeCap'] as const satisfies NumberSetting[]
 
-export const numberSettings: readonly NumberSetting[] = [...sizeSettings, 'defaultLastNLines', 'defaultFirstNMessages']
+export const numberSettings: readonly NumberSetting[] = [...sizeSettings, 'defaultLastNLines', 'defaultFirstNMessages', 'lastNMessages']
 
 export const MB = 1024 * 1024
 
@@ -44,6 +46,7 @@ export const defaultSettings: Readonly<Settings> = {
   cacheSizeCap: 2048 * MB,
   defaultLastNLines: 10_000,
   defaultFirstNMessages: 100,
+  lastNMessages: 1_000,
   solclientjsPath: '',
   theme: 'dark',
   showTreeDetails: true,

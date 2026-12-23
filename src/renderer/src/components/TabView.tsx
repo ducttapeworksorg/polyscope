@@ -11,6 +11,8 @@ import { LogToolbar } from './LogToolbar'
 import { MessageList } from './MessageList'
 import { MessageToolbar } from './MessageToolbar'
 import { MessagePropertiesPanel, OpenedMessageToolbar } from './MessageView'
+import { TopicListView } from './TopicListView'
+import { TopicToolbar } from './TopicToolbar'
 import type { TabsModel } from './use-tabs'
 import { Viewer, type ShownLines } from './Viewer'
 
@@ -34,7 +36,7 @@ interface Props {
   panelId: string
   /** Opens a Large File in an editor anyway; by default, in the tab's own. */
   onOpenAnyway?(key: string): void
-  /** Opens a Message from the list of a tab's Queue; by default, in a tab of the model's. */
+  /** Opens a Message from the list of a tab's Queue or Topic Subscription; by default, in a tab of the model's. */
   onOpenMessage?(tab: OpenTab, messageId: string, options: { pinned: boolean }): void
   /** Saves a copy of a tab's file, asking where; without it, files offer no "Save a copy…". */
   onSaveCopy?(tab: OpenTab): void
@@ -157,6 +159,15 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           onRefresh={() => model.reopenTabAs(activeTab.key)}
         />
       )}
+      {activeTab?.file.view === 'topic' && (
+        <TopicToolbar
+          key={activeTab.key}
+          list={activeTab.file}
+          follow={activeTab.follow}
+          onToggleFollow={() => model.toggleFollow(activeTab.key)}
+          onTogglePause={() => model.togglePause(activeTab.key)}
+        />
+      )}
       {activeTab?.file.view === 'message' && (
         <>
           <OpenedMessageToolbar
@@ -166,7 +177,7 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             onToggleWrap={() => model.toggleWrap(activeTab.key)}
             onTogglePretty={() => model.togglePretty(activeTab.key)}
             {...(onSaveMessageCopy && { onSaveCopy: (withProperties: boolean) => activeTab.file.view === 'message' && onSaveMessageCopy(activeTab.file, withProperties) })}
-            onRefresh={() => model.reopenTabAs(activeTab.key)}
+            {...(activeTab.file.queuePath !== undefined && { onRefresh: () => model.reopenTabAs(activeTab.key) })}
           />
           <MessagePropertiesPanel properties={activeTab.file.properties} />
         </>
@@ -203,6 +214,16 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             place={model.messageListPlaces.get(activeTab.key)}
             onPlace={(place) => void model.messageListPlaces.set(activeTab.key, place)}
             onDetailsNeeded={(messageIds) => model.loadMessageDetails(activeTab.key, messageIds)}
+          />
+        )}
+        {activeTab?.file.view === 'topic' && (
+          <TopicListView
+            key={activeTab.key}
+            list={activeTab.file}
+            following={activeTab.follow !== undefined}
+            onOpen={(messageId) => (onOpenMessage ? onOpenMessage(activeTab, messageId, { pinned: true }) : void model.openCaughtMessage(activeTab.key, messageId))}
+            place={model.messageListPlaces.get(activeTab.key)}
+            onPlace={(place) => void model.messageListPlaces.set(activeTab.key, place)}
           />
         )}
         {!activeTab && children}

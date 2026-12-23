@@ -14,20 +14,21 @@ interface ToolbarProps {
   onTogglePretty(): void
   /** Saves a copy of its payload, and of its properties beside it if asked, asking where; without it, the toolbar offers neither. */
   onSaveCopy?(withProperties: boolean): void
-  /** Peeks the Message again. */
-  onRefresh(): Promise<void>
+  /** Peeks the Message again; left out for one a Topic Subscription caught, which its broker can't find again. */
+  onRefresh?(): Promise<void>
 }
 
-/** The controls at the top of a Message's tab: when it was Peeked, as it's a snapshot, saving a copy, pretty-printing, wrapping, and Peeking it again. */
+/** The controls at the top of a Message's tab: when it was Peeked, or caught, as it's a snapshot, saving a copy, pretty-printing, wrapping, and Peeking it again. */
 export function OpenedMessageToolbar({ tab, message, onToggleWrap, onTogglePretty, onSaveCopy, onRefresh }: ToolbarProps) {
   const [busy, setBusy] = useState(false)
   const text = editorTextOf(message) !== undefined
   const pretty = offersPretty(message)
   const unreadable = message.payload.state === 'unreadable'
+  const caught = message.queuePath === undefined
   return (
     <div className="log-toolbar">
-      <span className="log-toolbar__label" title={t('message.peekedAt.tooltip')}>
-        {t('message.peekedAt', { time: formatDateTime(message.peekedAt) })}
+      <span className="log-toolbar__label" title={t(caught ? 'message.caughtAt.tooltip' : 'message.peekedAt.tooltip')}>
+        {t(caught ? 'message.caughtAt' : 'message.peekedAt', { time: formatDateTime(message.peekedAt) })}
       </span>
       <div className="log-toolbar__toggles">
         {onSaveCopy && (
@@ -42,18 +43,20 @@ export function OpenedMessageToolbar({ tab, message, onToggleWrap, onTogglePrett
         <Toggle pressed={text && (tab.wrap ?? false)} disabled={!text} tooltip={t('logView.wrap.tooltip')} onToggle={onToggleWrap}>
           {t('logView.wrap')}
         </Toggle>
-        <button
-          type="button"
-          className="log-toolbar__toggle"
-          disabled={busy}
-          title={t('message.refresh.tooltip')}
-          onClick={() => {
-            setBusy(true)
-            void onRefresh().finally(() => setBusy(false))
-          }}
-        >
-          {t('messageList.refresh')}
-        </button>
+        {onRefresh && (
+          <button
+            type="button"
+            className="log-toolbar__toggle"
+            disabled={busy}
+            title={t('message.refresh.tooltip')}
+            onClick={() => {
+              setBusy(true)
+              void onRefresh().finally(() => setBusy(false))
+            }}
+          >
+            {t('messageList.refresh')}
+          </button>
+        )}
       </div>
     </div>
   )
