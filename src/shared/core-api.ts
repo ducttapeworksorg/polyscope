@@ -1439,12 +1439,14 @@ export type CoreErrorCode =
   | 'PEEK_NOT_PERMITTED'
   /** An IBM MQ installation from before mqweb could Peek; the message says which version it is. */
   | 'PEEK_UNSUPPORTED'
-  /** A Queue whose Messages can't be browsed for what it is, like MQ's remote and model queues. */
-  | 'QUEUE_NOT_BROWSABLE'
+  /** A Queue whose Messages can't be Peeked for what it is, like MQ's remote and model queues. */
+  | 'QUEUE_NOT_PEEKABLE'
   /** A Queue set to let nothing read its Messages, like an MQ queue with GET(DISABLED). */
-  | 'QUEUE_BROWSING_DISABLED'
+  | 'QUEUE_PEEKING_DISABLED'
   | 'NOT_A_QUEUE'
   | 'INVALID_MESSAGE_COUNT'
+  /** More Messages' details asked for at once than messageDetailsLimit. */
+  | 'TOO_MANY_MESSAGES'
   /** A TLS connection that failed for another reason than the server's certificate, like a server that doesn't speak TLS. */
   | 'TLS_FAILED'
   | 'UNKNOWN'
@@ -1570,8 +1572,8 @@ export interface CoreApi {
   rememberLastNLines(sourceId: string, lastNLines: LastNLines | null): Promise<void>
   /**
    * Peeks a Queue of a Message Source: its first Messages in the order the broker would deliver them, or those after
-   * `cursor`. None is taken (ADR 0011). Fails with NOT_A_QUEUE for anything else, and with QUEUE_NOT_BROWSABLE or
-   * QUEUE_BROWSING_DISABLED for a Queue whose Messages can't be seen, rather than showing none.
+   * `cursor`. None is taken (ADR 0011). Fails with NOT_A_QUEUE for anything else, and with QUEUE_NOT_PEEKABLE or
+   * QUEUE_PEEKING_DISABLED for a Queue whose Messages can't be seen, rather than showing none.
    */
   peekQueue(sourceId: string, path: SourcePath, options?: PeekOptions): Promise<PeekedQueue>
   /**

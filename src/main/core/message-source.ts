@@ -34,7 +34,7 @@ export interface MessageSource {
    * Peeks at most `count` of the Messages waiting on a Queue, in the order the broker would deliver them: the first, or
    * those after the page `cursor` came with. The pages of one Peek don't show a Message twice, and leave out those that have
    * since come in ahead of the ones shown, as far as the broker lets it tell. Fails with NOT_A_QUEUE for a path that isn't a Queue's, NOT_FOUND for a Queue that
-   * isn't there, and, rather than showing none, with QUEUE_NOT_BROWSABLE or QUEUE_BROWSING_DISABLED for one whose
+   * isn't there, and, rather than showing none, with QUEUE_NOT_PEEKABLE or QUEUE_PEEKING_DISABLED for one whose
    * Messages can't be seen.
    */
   peek(path: SourcePath, options: { count: number; cursor?: string }): Promise<PeekedPage>

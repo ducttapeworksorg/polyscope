@@ -389,8 +389,8 @@ Messages are listed in delivery order, the order MQ would hand them out: on a Qu
 
 Some things can't be shown:
 
-- **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other is listed, and says its payload can't be read.
-- **Queues with `GET(DISABLED)`**, which can't be browsed. Polyscope says so, rather than show them as empty.
+- **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other is listed, and says its payload can't be read; so does a Message with the same ID as an earlier one, as mqweb reads only the first with an ID.
+- **Queues with `GET(DISABLED)`**, which can't be Peeked. Polyscope says so, rather than show them as empty.
 - **Aliases of anything but a local queue** on the same queue manager.
 
 ## Environments

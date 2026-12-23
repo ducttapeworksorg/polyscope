@@ -165,7 +165,7 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             key={activeTab.key}
             queue={activeTab.file}
             connected={connection.state === 'connected'}
-            onDetailsNeeded={(messageIds) => void model.loadMessageDetails(activeTab.key, messageIds)}
+            onDetailsNeeded={(messageIds) => model.loadMessageDetails(activeTab.key, messageIds)}
           />
         )}
         {!activeTab && children}

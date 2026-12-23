@@ -1937,7 +1937,7 @@ export function createCore(options: CoreOptions = {}): Core {
     async peekDetails(sourceId, path, messageIds) {
       await loaded
       if (messageIds.length > messageDetailsLimit) {
-        throw new CoreError('INVALID_MESSAGE_COUNT', `At most ${messageDetailsLimit} Messages’ details are told at once, not ${messageIds.length}`)
+        throw new CoreError('TOO_MANY_MESSAGES', `At most ${messageDetailsLimit} Messages’ details are told at once, not ${messageIds.length}`)
       }
       return withMessageSource(sourceId, path, async (messageSource) => {
         // Its Peek told them already.
