@@ -1,4 +1,4 @@
-import type { ConnectionEvent, CoreMethod, CoreResult, FollowEvent, LargeFileEvent, LargeFileSearchEvent, SaveCopyEvent, SaveCopyStarted, SourcePath } from '@shared/core-api'
+import type { ConnectionEvent, CoreMethod, CoreResult, FollowEvent, LargeFileEvent, LargeFileSearchEvent, MessageCopy, SaveCopyEvent, SaveCopyStarted, SourcePath } from '@shared/core-api'
 import type { Settings } from '@shared/settings'
 import type { UpdateStatus } from '@shared/updates'
 
@@ -27,6 +27,11 @@ export interface PolyscopeBridge {
    * it there as saveCopy does.
    */
   saveLogCopy(name: string, text: string): Promise<CoreResult<SaveCopyStarted | null>>
+  /**
+   * "Save a copy…" of a Message: asks where to save its payload, suggesting `name`, then starts saving it there as
+   * saveCopy does, with its properties beside it, in a `.properties.json`, if `copy` has them.
+   */
+  saveMessageCopy(name: string, copy: MessageCopy): Promise<CoreResult<SaveCopyStarted | null>>
   /** This copy's version, e.g. `0.1.0`. */
   appVersion(): Promise<string>
   getUpdateStatus(): Promise<UpdateStatus>

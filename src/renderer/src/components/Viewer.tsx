@@ -49,6 +49,7 @@ export type ShownLines = (key: string) => string[] | null
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
   if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages') return null
   if (file.view === 'message') {
+    if (file.payload.state === 'hex') return { text: file.payload.content, language: 'plaintext' }
     const payload = editorTextOf(file)
     return payload ? { text: payload.content, language: language ?? payload.language } : null
   }

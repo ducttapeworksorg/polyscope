@@ -1,11 +1,11 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react'
-import type { ConnectionState } from '@shared/core-api'
+import type { ConnectionState, OpenedMessage } from '@shared/core-api'
 import type { Settings } from '@shared/settings'
 import { describeFailure } from '../core-client'
 import { t } from '../i18n'
 import type { LevelCounts } from '../log-entries'
 import { logLevels } from '../log-level'
-import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
+import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, prettyFailed, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
 import { MessageList } from './MessageList'
@@ -38,6 +38,8 @@ interface Props {
   onSaveCopy?(tab: OpenTab): void
   /** Saves a copy of a log tab's lines, as shown, one per line, asking where; without it, logs offer no "Save a copy…". */
   onSaveLogCopy?(tab: OpenTab, lines: string[]): void
+  /** Saves a copy of a Message's payload, and of its properties beside it if asked, asking where; without it, Messages offer no "Save a copy…". */
+  onSaveMessageCopy?(message: OpenedMessage, withProperties: boolean): void
   /** Shown in the viewer when no tab is active. */
   children?: ReactNode
 }
@@ -46,7 +48,7 @@ interface Props {
  * What a Pane's active tab shows: any error opening it, banners for a Disconnected Source, a pod or Log Stream that's gone or
  * a slowed Follow, its toolbar, and the viewer.
  */
-export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, children }: Props) {
+export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, onSaveMessageCopy, children }: Props) {
   const openError = paneActive && model.openError
   const shownLines = useRef<ShownLines | null>(null)
   // How many Log Entries of each Log Level each tab's log has, as its viewer last said.
@@ -80,6 +82,11 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
       {activeTab?.file.view === 'message' && activeTab.file.idShared && (
         <div className="workbench__banner" role="status">
           <span className="workbench__banner-text">{t('message.idShared')}</span>
+        </div>
+      )}
+      {activeTab && prettyFailed(activeTab) && (
+        <div className="workbench__banner" role="status">
+          <span className="workbench__banner-text">{t('message.notWellFormed')}</span>
         </div>
       )}
       {activeTab?.logStreamGone && (
@@ -155,6 +162,8 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             tab={activeTab}
             message={activeTab.file}
             onToggleWrap={() => model.toggleWrap(activeTab.key)}
+            onTogglePretty={() => model.togglePretty(activeTab.key)}
+            {...(onSaveMessageCopy && { onSaveCopy: (withProperties: boolean) => activeTab.file.view === 'message' && onSaveMessageCopy(activeTab.file, withProperties) })}
             onRefresh={() => model.reopenTabAs(activeTab.key)}
           />
           <MessagePropertiesPanel properties={activeTab.file.properties} />

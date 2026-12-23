@@ -28,6 +28,7 @@ import type {
   SaveCopyEvent,
   SaveCopyStarted,
   SaveCopyStatus,
+  ShownPayload,
   LastNLines,
   LocalSourceInfo,
   LogCapabilities,
@@ -45,7 +46,8 @@ import type {
   OpenLogOptions,
   OpenOptions,
   OpenedFile,
-  PayloadText,
+  MessageCopy,
+  MessageProperties,
   S3SourceInfo,
   SolaceSourceInfo,
   SourceInfo,
@@ -96,7 +98,7 @@ import { createKubernetesLogSource } from './kubernetes-log-source'
 import { createHostKeyStore } from './host-keys'
 import { createIbmMqMessageSource } from './ibm-mq-message-source'
 import { createJournalLogSource, journalHostOver, thisMachine } from './journal-log-source'
-import { languageFor, payloadLanguageOf } from './languages'
+import { isTextType, languageFor, payloadLanguageOf } from './languages'
 import { chunksOf, openLargeFile, readLastLinesBytes, lastLinesOf, type OpenLargeFile } from './large-file'
 import { createLargeFileCache } from './large-file-cache'
 import { searchLargeFile, type LargeFileSearch } from './large-file-search'
@@ -105,6 +107,7 @@ import { startFollow, type Follow } from './log-follow'
 import { currentRunOf, type LogReadOptions, type LogSource, type LogStreamInfo } from './log-source'
 import type { MessageSource } from './message-source'
 import { readCaBundle } from './network-agents'
+import { prettyPrint } from './pretty-print'
 import { createRegistryStore, emptyRegistry, type SavedSource } from './registry-store'
 import { createS3FileSource, type S3Target } from './s3-file-source'
 import { createSolaceMessageSource } from './solace-message-source'
@@ -216,20 +219,27 @@ type SolaceSettings = Extract<Target, { type: 'solace' }>
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
   settings.type === 's3' || settings.type === 'cloudwatchLogs'
 
-/** A Message's payload decoded as `asked`, or else as detected. */
-function payloadText(bytes: Uint8Array, contentType: string | undefined, asked: TextEncoding | undefined): PayloadText {
-  // One that looks binary is still shown as text.
-  const encoding = asked ?? detectEncoding(bytes) ?? 'utf-8'
-  const content = decode(bytes, encoding)
-  return {
-    state: 'read',
-    size: bytes.length,
-    content,
-    encoding,
-    language: payloadLanguageOf(content, contentType),
-    bytes: Buffer.from(bytes).toString('base64'),
-    ...(contentType !== undefined && { contentType })
+/** A Message's payload decoded as `asked`, or else as detected; as hex if it looks binary and its broker doesn't say it's text. */
+function payloadShown(bytes: Uint8Array, contentType: string | undefined, asked: TextEncoding | undefined): ShownPayload {
+  const kept = { size: bytes.length, bytes: Buffer.from(bytes).toString('base64'), ...(contentType !== undefined && { contentType }) }
+  const encoding = asked ?? detectEncoding(bytes) ?? (isTextType(contentType) ? 'utf-8' : null)
+  if (!encoding) {
+    const shown = bytes.subarray(0, hexDumpLimit)
+    return { state: 'hex', ...kept, content: hexDump(shown), shownLength: shown.length }
   }
+  const content = decode(bytes, encoding)
+  return { state: 'read', ...kept, content, encoding, language: payloadLanguageOf(content, contentType) }
+}
+
+/** A Message's properties as JSON for someone to read: its times written out, in UTC. */
+function propertiesJson({ time, expiresAt, ...properties }: MessageProperties): string {
+  const written = (at: number) => (Number.isNaN(new Date(at).getTime()) ? at : new Date(at).toISOString())
+  const readable = {
+    ...properties,
+    ...(time !== undefined && { time: written(time) }),
+    ...(expiresAt !== undefined && { expiresAt: expiresAt === 'never' ? expiresAt : written(expiresAt) })
+  }
+  return `${JSON.stringify(readable, null, 2)}\n`
 }
 
 /** What needs a Message Source's settings, in a failure saying what's missing. */
@@ -604,6 +614,12 @@ export interface CoreSaves {
    * as saveCopy saves a file's; how it goes comes as SaveCopyEvents with the returned `saveId`.
    */
   saveLogCopy(text: string, target: string): Promise<SaveCopyStarted>
+  /**
+   * Starts saving a copy of a Message's payload, its bytes as its broker had them, to `target`, an absolute path on this
+   * computer, as saveCopy saves a file's; and given its properties, those as JSON beside it, at `target` with
+   * `.properties.json` after it.
+   */
+  saveMessageCopy(copy: MessageCopy, target: string): Promise<SaveCopyStarted>
 }
 
 /** What a Connected Source reads from: files, Log Streams, or a broker's Messages. */
@@ -620,6 +636,8 @@ export interface CoreOptions {
   pageantHelper?: string
   /** Opens a Kubernetes Logs Source's Log Source in place of the cluster's, as tests do to stand in a fake one. */
   openLogSource?: (target: Pick<KubernetesLogsSourceInfo, 'context' | 'namespace'>) => Promise<LogSource>
+  /** Opens a Message Source in place of its broker's, as tests do to stand in a fake one. */
+  openMessageSource?: () => Promise<MessageSource>
 }
 
 /**
@@ -1047,7 +1065,7 @@ export function createCore(options: CoreOptions = {}): Core {
   const searches = new Map<string, { largeFileId: string; search: LargeFileSearch }>()
   const searchListeners = new Set<(event: LargeFileSearchEvent) => void>()
 
-  // Copies of files being saved, by id, each with the Source it's of (none for a log's, whose lines are held here).
+  // Copies of files being saved, by id, each with the Source it's of (none for a log's or a Message's, held here).
   const saves = new Map<string, { sourceId: string | null; saving: SavingCopy }>()
   const saveListeners = new Set<(event: SaveCopyEvent) => void>()
 
@@ -1419,6 +1437,7 @@ export function createCore(options: CoreOptions = {}): Core {
 
   /** Opens a Message Source's broker. */
   const reachBroker = async (target: IbmMqSettings | SolaceSettings, secret?: string): Promise<MessageSource> => {
+    if (options.openMessageSource) return options.openMessageSource()
     const reached = await brokerTargetReadIn(target, secret)
     if (target.type === 'solace') return closedUnless(createSolaceMessageSource({ ...reached, messageVpn: target.messageVpn }), (solace) => solace.checkAccess())
     // Listing its Queues is all that shows a queue manager is there, and that signing in gave a role to.
@@ -1864,6 +1883,12 @@ export function createCore(options: CoreOptions = {}): Core {
       return startSave(null, target, (onStatus) => saveHeldCopy({ bytes, target, onStatus }))
     },
 
+    async saveMessageCopy({ bytes, properties }, target) {
+      checkTarget(target)
+      const sidecar = properties && { target: `${target}.properties.json`, bytes: new TextEncoder().encode(propertiesJson(properties)) }
+      return startSave(null, target, (onStatus) => saveHeldCopy({ bytes: Buffer.from(bytes, 'base64'), target, onStatus, ...(sidecar && { sidecar }) }))
+    },
+
     async cancelSaveCopy(saveId) {
       saves.get(saveId)?.saving.cancel()
     },
@@ -2015,14 +2040,16 @@ export function createCore(options: CoreOptions = {}): Core {
           queuePath: path,
           peekedAt,
           properties,
-          payload: payload.state === 'read' ? payloadText(payload.bytes, payload.contentType, encoding) : payload,
+          payload: payload.state === 'read' ? payloadShown(payload.bytes, payload.contentType, encoding) : payload,
           ...(idShared && { idShared })
         }
       })
     },
 
-    async decodePayload({ bytes, contentType }, encoding) {
-      return payloadText(Buffer.from(bytes, 'base64'), contentType, encoding === undefined ? undefined : checkEncoding(encoding))
+    async decodePayload({ bytes, contentType }, encoding, { pretty = false } = {}) {
+      const payload = payloadShown(Buffer.from(bytes, 'base64'), contentType, encoding === undefined ? undefined : checkEncoding(encoding))
+      const reformatted = pretty && payload.state === 'read' ? prettyPrint(payload.content, payload.language) : undefined
+      return reformatted === undefined ? payload : { ...payload, content: reformatted, pretty: true }
     },
 
     async rememberFirstNMessages(sourceId, firstNMessages) {

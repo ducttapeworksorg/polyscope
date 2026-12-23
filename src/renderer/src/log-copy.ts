@@ -2,7 +2,7 @@ import type { SourceInfo } from '@shared/core-api'
 import type { OpenTab } from './workspace'
 
 /** What can't be in a file's name on some system or other, nor anything that isn't printed. */
-const unnamable = /[\\/:*?"<>|\u0000-\u001f\u007f]/g
+export const unnamable = /[\\/:*?"<>|\u0000-\u001f\u007f]/g
 
 const twoDigits = (n: number) => String(n).padStart(2, '0')
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { open, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { SaveCopyStatus, SourcePath } from '@shared/core-api'
 import { CoreError } from './core-error'
@@ -12,6 +12,8 @@ export interface SaveCopyOptions {
   path: SourcePath
   /** Where the copy goes on this computer: a file there already is replaced only once the copy is whole. */
   target: string
+  /** A small file saved beside the copy, at `target`, along with it: neither is put in place without the other. */
+  sidecar?: { target: string; bytes: Uint8Array }
   /** Told each change of status, progress at most every largeFileReading.progressInterval. */
   onStatus(status: SaveCopyStatus): void
 }
@@ -42,13 +44,17 @@ const writing = async <T>(step: () => Promise<T>) => {
   }
 }
 
+/** Where a file to be put at `target` is written until it's whole. */
+const partOf = (target: string) => join(dirname(target), `.${basename(target)}.${randomUUID()}.part`)
+
 /**
  * Saves a copy of a file's bytes as stored (a compressed file stays compressed), a range at a time so only one
  * range is ever held, into a part file beside `target` that's renamed to it once whole. Cancelled, or failing to
  * read or write, the part file is removed. The file is only ever read.
  */
-export function saveCopy({ fileSource, path, target, onStatus }: SaveCopyOptions): SavingCopy {
-  const part = join(dirname(target), `.${basename(target)}.${randomUUID()}.part`)
+export function saveCopy({ fileSource, path, target, sidecar, onStatus }: SaveCopyOptions): SavingCopy {
+  const part = partOf(target)
+  const sidecarPart = sidecar && partOf(sidecar.target)
   let stopped: { status: Stopped } | undefined
   let interrupt = (_status: Stopped) => {}
   // Settles the moment it's stopped, so a read still on its way isn't waited for.
@@ -89,14 +95,22 @@ export function saveCopy({ fileSource, path, target, onStatus }: SaveCopyOptions
       const written = file
       file = undefined
       await unlessStopped(writing(() => written.close()))
+      // Not raced, as the part file being made isn't.
+      if (sidecar) await writing(() => writeFile(sidecarPart!, sidecar.bytes, { flag: 'wx' }))
       // From here it's saved: putting it in place isn't raced, so it's never there but told cancelled.
       if (stopped) throw stopped
       stopped = { status: { state: 'cancelled' } }
-      await writing(() => rename(part, target))
+      if (sidecar) await writing(() => rename(sidecarPart!, sidecar.target))
+      try {
+        await writing(() => rename(part, target))
+      } catch (error) {
+        if (sidecar) await rm(sidecar.target, { force: true }).catch(() => undefined)
+        throw error
+      }
       onStatus({ state: 'saved', savedBytes })
     } catch (error) {
       await file?.close().catch(() => undefined)
-      await rm(part, { force: true }).catch(() => undefined)
+      for (const left of [part, sidecarPart]) if (left) await rm(left, { force: true }).catch(() => undefined)
       if (stopped && error === stopped) return onStatus(stopped.status)
       const { code, message } = asCoreError(error)
       onStatus({ state: 'failed', code, message })
@@ -126,6 +140,6 @@ const heldBytes = (bytes: Uint8Array): SaveCopyOptions['fileSource'] => ({
 })
 
 /** Saves a copy of `bytes` held here, as saveCopy saves a file's: into a part file renamed into place once whole. */
-export function saveHeldCopy({ bytes, target, onStatus }: Omit<SaveCopyOptions, 'fileSource' | 'path'> & { bytes: Uint8Array }): SavingCopy {
-  return saveCopy({ fileSource: heldBytes(bytes), path: '', target, onStatus })
+export function saveHeldCopy({ bytes, ...options }: Omit<SaveCopyOptions, 'fileSource' | 'path'> & { bytes: Uint8Array }): SavingCopy {
+  return saveCopy({ fileSource: heldBytes(bytes), path: '', ...options })
 }

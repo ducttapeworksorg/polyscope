@@ -14,6 +14,7 @@ const bridge: PolyscopeBridge = {
   copyText: (text) => ipcRenderer.invoke('shell:copyText', text),
   saveCopy: (sourceId, path) => ipcRenderer.invoke('shell:saveCopy', sourceId, path),
   saveLogCopy: (name, text) => ipcRenderer.invoke('shell:saveLogCopy', name, text),
+  saveMessageCopy: (name, copy) => ipcRenderer.invoke('shell:saveMessageCopy', name, copy),
   appVersion: () => ipcRenderer.invoke('updates:appVersion'),
   getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),

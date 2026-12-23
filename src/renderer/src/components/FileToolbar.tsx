@@ -15,11 +15,11 @@ interface Props {
   onSaveCopy?(): void
 }
 
-/** "Save a copy…", in a file's or a log's toolbar. */
-export function SaveCopyButton({ tooltip = t('saveCopy.tooltip'), disabled, onSaveCopy }: { tooltip?: string; disabled?: boolean; onSaveCopy(): void }) {
+/** "Save a copy…", in a file's, a log's or a Message's toolbar. */
+export function SaveCopyButton({ label = t('saveCopy.action'), tooltip = t('saveCopy.tooltip'), disabled, onSaveCopy }: { label?: string; tooltip?: string; disabled?: boolean; onSaveCopy(): void }) {
   return (
     <button type="button" className="log-toolbar__toggle" title={tooltip} disabled={disabled} onClick={onSaveCopy}>
-      {t('saveCopy.action')}
+      {label}
     </button>
   )
 }

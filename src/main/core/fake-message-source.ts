@@ -5,7 +5,8 @@ import type { MessageSource } from './message-source'
 /** A Message on one of the fake's Queues, with how many times it has been delivered. */
 interface FakeMessage {
   id: string
-  payload: string
+  payload: string | Uint8Array
+  contentType?: string
   time: number
   deliveries: number
 }
@@ -19,6 +20,8 @@ export interface FakeMessageSourceOptions {
   capabilities: MessageCapabilities
   /** Whether Peeking tells its Messages' details, rather than leaving them to peekDetails. */
   detailsWithPeek: boolean
+  /** Messages waiting on one more Queue, `orders.given`, which is there only with them. */
+  given?: Pick<FakeMessage, 'id' | 'payload' | 'contentType'>[]
 }
 
 /**
@@ -26,11 +29,12 @@ export interface FakeMessageSourceOptions {
  * Dead-letter Queue `orders.dead`, and `payments/eu`, empty, listed two at a time, and a system queue that isn't.
  * `stateOf` tells what its broker says of a Queue's Messages.
  */
-export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeMessageSourceOptions) {
+export function createFakeMessageSource({ capabilities, detailsWithPeek, given }: FakeMessageSourceOptions) {
   /** What the fake's broker holds: its Queues, by name, with the Messages waiting on each. */
   const queues: { name: string; messages: FakeMessage[]; deadLetter?: true }[] = [
     { name: '#SYS/admin', messages: [] },
     { name: 'orders.dead', messages: messagesOf('failed'), deadLetter: true },
+    ...(given ? [{ name: 'orders.given', messages: given.map((message, i) => ({ ...message, time: Date.UTC(2026, 11, 1, 10, i), deliveries: 0 })) }] : []),
     { name: 'orders.in', messages: messagesOf('first', 'second', 'third') },
     { name: 'payments/eu', messages: [] }
   ]
@@ -52,7 +56,7 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeM
     return queue.messages
   }
 
-  const detailsOf = ({ payload }: FakeMessage): MessageDetails => ({ state: 'read', size: Buffer.byteLength(payload), preview: payload })
+  const detailsOf = ({ payload }: FakeMessage): MessageDetails => ({ state: 'read', size: Buffer.byteLength(payload), preview: Buffer.from(payload).toString() })
 
   const messageSource: MessageSource = {
     capabilities,
@@ -81,16 +85,16 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeM
       if (!capabilities.peek) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'The fake was told not to Peek')
       const message = messagesOn(path).find(({ id }) => id === messageId)
       if (!message) throw new CoreError('MESSAGE_GONE', `No Message ${messageId}`)
-      const { id, payload, time, deliveries } = message
+      const { id, payload, contentType, time, deliveries } = message
       return {
         properties: {
           id,
-          correlationId: `c-${payload}`,
+          correlationId: `c-${id.replace(/^id-/, '')}`,
           redeliveryCount: deliveries,
           ...(capabilities.messageTime && { time }),
           userProperties: [{ name: 'tenant', value: 'eu', type: 'string' }]
         },
-        payload: { state: 'read', bytes: Buffer.from(payload) }
+        payload: { state: 'read', bytes: Buffer.from(payload), ...(contentType !== undefined && { contentType }) }
       }
     },
     ...(!detailsWithPeek && {

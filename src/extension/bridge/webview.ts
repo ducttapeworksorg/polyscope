@@ -62,6 +62,7 @@ export function createWebviewBridge({ post, listen }: Channel): ExtensionBridge 
     copyText: call('copyText'),
     saveCopy: call('saveCopy'),
     saveLogCopy: call('saveLogCopy'),
+    saveMessageCopy: call('saveMessageCopy'),
     appVersion: call('appVersion'),
     getUpdateStatus: call('getUpdateStatus'),
     checkForUpdates: call('checkForUpdates'),

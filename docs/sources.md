@@ -395,6 +395,10 @@ Click a Message in the list to preview it, or double-click it to keep it open in
 - The tab keeps showing the Message as it was when Peeked, whatever happens to it on the Queue. **Refresh** Peeks it again, and says it's no longer on the Queue if something has taken it since.
 - Its properties are those mqweb tells: its ID, correlation ID, reply-to, expiry, format and whether it's persistent, and from IBM MQ 9.3 its priority and user properties too. mqweb never tells when a Message was put, by whom, or its backout count, so they aren't shown.
 
+- **Pretty-print** lays out a JSON or XML payload with a line for each part. It's off to begin with, so you first see the payload exactly as it came. Only the whitespace between its parts changes: numbers keep every digit, and XML elements that hold text are left alone. A payload that isn't well-formed stays as it is, and the tab says so.
+- **Save a copy…** saves the payload to a place on your computer, exactly as its bytes are, pretty-printed or not. **Save with properties…** also saves the Message's properties beside it, as JSON, in a file named after the copy with `.properties.json` added, replacing one already there.
+- A binary payload shows as hex, its first 1 MB if it's larger. Choose an encoding in the status bar to see it as text. mqweb gives only text, so this doesn't come up with IBM MQ.
+
 Some things can't be shown:
 
 - **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other opens with only its ID, format and correlation ID, and says its payload can't be read. That goes for every Message the queue manager itself put on the Dead-letter Queue: their format is `MQDEAD`.

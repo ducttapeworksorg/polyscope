@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SaveCopyEvent } from '@shared/core-api'
+import type { MessageProperties, SaveCopyEvent } from '@shared/core-api'
 import { createCore, type Core } from './core'
 import { largeFileReading } from './large-file'
 
@@ -125,5 +125,65 @@ describe('saving a copy of a log', () => {
 
   it('refuses a place to save to that isn’t an absolute path', async () => {
     await expect(core.saveLogCopy('x', 'app.log')).rejects.toMatchObject({ code: 'INVALID_PATH' })
+  })
+})
+
+describe('saving a copy of a Message', () => {
+  const bytes = Uint8Array.from([0x7b, 0x20, 0x00, 0xff, 0x7d])
+  const properties: MessageProperties = {
+    id: 'order-1',
+    correlationId: 'corr-1',
+    priority: 7,
+    time: Date.UTC(2026, 11, 1, 9, 5),
+    expiresAt: 'never',
+    userProperties: [{ name: 'tenant', value: 'eu-shop', type: 'string' }]
+  }
+
+  it('saves exactly its payload’s bytes, and nothing beside them unless asked', async () => {
+    const target = join(saves, 'order-1.bin')
+
+    const { saveId, target: savedTo } = await core.saveMessageCopy({ bytes: Buffer.from(bytes).toString('base64') }, target)
+
+    expect(savedTo).toBe(target)
+    expect(await outcome(saveId)).toEqual({ saveId, state: 'saved', savedBytes: 5 })
+    expect(new Uint8Array(await readFile(target))).toEqual(bytes)
+    expect(await readdir(saves)).toEqual(['order-1.bin'])
+  })
+
+  it('saves the payload of a Message shown pretty-printed as it came', async () => {
+    const payload = '{"id":12345678901234567891}'
+    const pretty = await core.decodePayload({ bytes: Buffer.from(payload).toString('base64') }, undefined, { pretty: true })
+    expect(pretty).toMatchObject({ pretty: true })
+
+    const { saveId } = await core.saveMessageCopy(pretty, join(saves, 'm.json'))
+
+    await outcome(saveId)
+    expect(await readFile(join(saves, 'm.json'), 'utf8')).toBe(payload)
+  })
+
+  it('saves its properties beside it when asked, with times anyone can read', async () => {
+    const { saveId } = await core.saveMessageCopy({ bytes: '', properties: { ...properties, expiresAt: Date.UTC(2027, 0, 1) } }, join(saves, 'order-1.txt'))
+
+    expect(await outcome(saveId)).toMatchObject({ state: 'saved', savedBytes: 0 })
+    expect(await readFile(join(saves, 'order-1.txt'), 'utf8')).toBe('')
+    expect(JSON.parse(await readFile(join(saves, 'order-1.txt.properties.json'), 'utf8'))).toEqual({
+      ...properties,
+      time: '2026-12-01T09:05:00.000Z',
+      expiresAt: '2027-01-01T00:00:00.000Z'
+    })
+    expect((await readdir(saves)).sort()).toEqual(['order-1.txt', 'order-1.txt.properties.json'])
+  })
+
+  it('leaves neither behind when its properties can’t be saved', async () => {
+    await mkdir(join(saves, 'order-1.txt.properties.json', 'in-the-way'), { recursive: true })
+
+    const { saveId } = await core.saveMessageCopy({ bytes: 'eA==', properties }, join(saves, 'order-1.txt'))
+
+    expect(await outcome(saveId)).toMatchObject({ state: 'failed', code: 'SAVE_UNWRITABLE' })
+    expect(await readdir(saves)).toEqual(['order-1.txt.properties.json'])
+  })
+
+  it('refuses a place to save to that isn’t an absolute path', async () => {
+    await expect(core.saveMessageCopy({ bytes: '' }, 'order-1.txt')).rejects.toMatchObject({ code: 'INVALID_PATH' })
   })
 })

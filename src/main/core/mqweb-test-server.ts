@@ -8,7 +8,9 @@ import type { AddressInfo } from 'node:net'
 
 /** A message on a queue: text, unless its format says otherwise. */
 export interface TestMqMessage {
-  payload: string
+  payload: string | Uint8Array
+  /** What it's sent as; `text/plain;charset=utf-8`, the only thing mqweb itself ever sends, unless given. */
+  contentType?: string
   /** Made up unless given. */
   id?: string
   /** `MQSTR`, text, unless given; mqweb can read no other. */
@@ -141,7 +143,7 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
     const payload = Buffer.from(message.payload)
     response
       .writeHead(200, {
-        'content-type': 'text/plain;charset=utf-8',
+        'content-type': message.contentType ?? 'text/plain;charset=utf-8',
         'content-length': payload.length,
         'ibm-mq-md-messageid': prefix + idOf(message),
         'ibm-mq-md-expiry': message.expiry ?? 'unlimited',
