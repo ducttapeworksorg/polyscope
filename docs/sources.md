@@ -369,7 +369,29 @@ A new Source is named after its queue manager. **Test connection** lists the Que
 
 The queue manager's Dead-letter Queue is marked **Dead-letter**. MQ's own `SYSTEM.` queues are hidden, unless one of them is the Dead-letter Queue, as `SYSTEM.DEAD.LETTER.QUEUE` often is.
 
-Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again. Reading the Messages themselves isn't there yet; it will also take the `MQWebUser` role, and MQ's own browse and inquire authority (`BROWSE` and `INQ`) on the Queues, if you'd rather ask for everything at once.
+Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again.
+
+### The Messages on a Queue
+
+Click a Queue to **Peek** it: read the Messages waiting on it without taking any. Double-click it to open it in a tab of its own. In the VS Code extension, Queues are listed but can't be Peeked yet.
+
+Peeking needs more than listing Queues does:
+
+- **IBM MQ 9.1.3 or later.**
+- **The `MQWebUser` role** for the user, as well as `MQWebAdminRO`.
+- **MQ's own authority to browse and inquire** on the Queue (`BROWSE` and `INQ`), given with `SET AUTHREC` or `setmqaut`.
+
+Messages are listed in delivery order, the order MQ would hand them out: on a Queue that delivers by priority, an urgent Message comes before older ones. Each row shows the Message's ID, format and correlation ID (the ends of long IDs; point at one to see it whole), and then its size and the start of its payload, which are read for the rows in view as you scroll. mqweb doesn't tell when a Message was put, so there's no time.
+
+- **First N Messages**: how many to show: 100 (the default, set in **Settings**), 500, 1K, or a number you type. It's remembered for the Source.
+- **Load more**: add the Messages after those shown, as many again.
+- **Refresh**: Peek the Queue again. The list is a snapshot, taken at the time in the toolbar; it never changes by itself, so a Message something has since taken stays listed, and says it's no longer on the Queue if its payload hadn't been read.
+
+Some things can't be shown:
+
+- **Payloads that aren't text.** mqweb reads only Messages in the `MQSTR` format and JMS text Messages. Any other is listed, and says its payload can't be read.
+- **Queues with `GET(DISABLED)`**, which can't be browsed. Polyscope says so, rather than show them as empty.
+- **Aliases of anything but a local queue** on the same queue manager.
 
 ## Environments
 

@@ -4,4 +4,4 @@ Polyscope reaches IBM MQ only through the queue manager's mqweb server: the admi
 
 ## Consequences
 
-An MQ Message Source needs mqweb running and a user in its read-only roles. Only text payloads (MQSTR, JMS TextMessage) can be shown; any other Message shows its properties and says its payload can't be read. MQ topics can't be Followed. The native client may be added later, as an option, if users hit these limits.
+An MQ Message Source needs mqweb running and a user in its read-only roles. Only text payloads (MQSTR, JMS TextMessage) can be shown; any other Message shows only what mqweb lists of it (its ID, format and correlation ID) and says its payload can't be read. mqweb doesn't tell when a Message was put, so none shows a time, and it tells a Message's size only by sending its payload, so sizes and previews are read just for the Messages in view. MQ topics can't be Followed. The native client may be added later, as an option, if users hit these limits.

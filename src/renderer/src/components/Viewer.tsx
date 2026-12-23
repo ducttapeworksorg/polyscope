@@ -44,10 +44,10 @@ export type ShownLines = (key: string) => string[] | null
 
 /**
  * What the editor shows for a tab, or null when it shows something else: a binary file, a log too large to show or
- * that couldn't be read, a Large File.
+ * that couldn't be read, a Large File, a Queue's Messages.
  */
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
-  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large') return null
+  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages') return null
   if (file.view === 'log') return { text: joinLines(earlierShown(loadedEarlier?.content ?? '', file.timestamps, utc ?? false), shownContent(file, utc ?? false)), language: 'log' }
   return { text: file.content, language: file.view === 'hex' ? 'plaintext' : (language ?? file.language) }
 }
@@ -327,9 +327,10 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
   const tooLarge = activeTab?.file.view === 'logTooLarge'
   const failed = activeTab?.file.view === 'logFailed' ? activeTab.file : null
   const large = activeTab?.file.view === 'large' ? activeTab.file : null
+  const messages = activeTab?.file.view === 'messages'
   return (
     <>
-      <div ref={hostRef} className="viewer__editor" hidden={!activeTab || !!binary || tooLarge || !!failed || !!large} data-testid="editor" />
+      <div ref={hostRef} className="viewer__editor" hidden={!activeTab || !!binary || tooLarge || !!failed || !!large || messages} data-testid="editor" />
       {large && (
         <LargeFileViewer
           key={large.largeFileId}

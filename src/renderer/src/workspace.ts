@@ -12,6 +12,8 @@ import type {
   OpenedFile,
   OpenOptions,
   LogStreamNode,
+  MessageDetails,
+  PeekedQueue,
   SourceInfo,
   SourcePath
 } from '@shared/core-api'
@@ -54,8 +56,8 @@ export interface LogFailed {
   message: string
 }
 
-/** What a tab shows: a file, or a Log Stream or a file's last lines in a log view (followed or not). */
-export type TabContent = OpenedFile | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
+/** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), or a Peeked Queue's Messages. */
+export type TabContent = OpenedFile | PeekedQueue | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
 
 /** Whether a tab's content is shown in a log view. */
 export const isLog = (content: TabContent): content is LogSnapshot | FileLog | LogTooLarge | LogFailed =>
@@ -540,6 +542,32 @@ export function reopenLogTab(ws: Workspace, key: string, file: TabContent, podEv
     // Showing the pod's Events, the tab keeps what its container said of its Previous Log and Since.
     return { ...reopened, file, follow: followOf(file), ...(podEventsOf ? { podEventsOf } : restartedOf(file)), pinned: true }
   })
+}
+
+/**
+ * Adds the next page of a Peeked Queue's Messages, Peeked from `cursor`, after those its tab shows, pinning it; nothing
+ * if the Queue has since been Peeked again, or the page added already.
+ */
+export function addPeekedPage(ws: Workspace, key: string, cursor: string, page: PeekedQueue): Workspace {
+  const file = findTab(ws, key)?.file
+  if (file?.view !== 'messages' || file.cursor !== cursor) return ws
+  const { cursor: _, ...shown } = file
+  return updateTab(ws, key, {
+    // Still the Queue as it stood when first Peeked.
+    file: { ...shown, messages: [...file.messages, ...page.messages], ...(page.cursor !== undefined && { cursor: page.cursor }) },
+    pinned: true
+  })
+}
+
+/** Fills in details, by Message ID, of the Messages a Peeked Queue's tab shows without them. */
+export function addMessageDetails(ws: Workspace, key: string, details: ReadonlyMap<string, MessageDetails>): Workspace {
+  const file = findTab(ws, key)?.file
+  if (file?.view !== 'messages') return ws
+  const messages = file.messages.map((message) => {
+    const told = message.details ? undefined : details.get(message.id)
+    return told ? { ...message, details: told } : message
+  })
+  return updateTab(ws, key, { file: { ...file, messages } })
 }
 
 /** Changes how a log tab is shown or followed, leaving its content as it is. */

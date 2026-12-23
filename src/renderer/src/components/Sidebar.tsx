@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
-import type { ConnectionState, EntryNode, Environment, HostKey, LogStreamNode, SourceInfo, SourceTypeId, TreeNode } from '@shared/core-api'
+import type { ConnectionState, EntryNode, Environment, HostKey, LogStreamNode, QueueNode, SourceInfo, SourceTypeId, TreeNode } from '@shared/core-api'
 import type { Theme } from '@shared/settings'
 import { core, describeError } from '../core-client'
 import { environmentOf } from '../environments'
@@ -30,8 +30,10 @@ interface Props {
   onOpenFile(source: SourceInfo, node: EntryNode, options?: { pinned: boolean }): void
   /** Opens a Log Stream in the preview tab, or in a tab of its own when pinned. */
   onOpenLog(source: SourceInfo, node: LogStreamNode, options?: { pinned: boolean }): void
-  /** Opens a file or Log Stream to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode): void
+  /** Opens a Queue, Peeking it, in the preview tab, or in a tab of its own when pinned; without it, Queues don't open. */
+  onOpenQueue?(source: SourceInfo, node: QueueNode, options?: { pinned: boolean }): void
+  /** Opens a file, Log Stream or Queue to the side, in another Pane; without it, the tree offers no "Open to the Side". */
+  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */
@@ -99,7 +101,7 @@ const disconnected: ConnectionState = { state: 'disconnected' }
 const settingsShortcut = navigator.userAgent.includes('Mac') ? '⌘,' : 'Ctrl+,'
 
 export function Sidebar(props: Props) {
-  const { sources, connections, onConnect, onDisconnect, onSourcesChanged, onOpenFile, onOpenLog, onOpenToSide, onFollowFile, onSaveFile, onOpenSettings } = props
+  const { sources, connections, onConnect, onDisconnect, onSourcesChanged, onOpenFile, onOpenLog, onOpenQueue, onOpenToSide, onFollowFile, onSaveFile, onOpenSettings } = props
   const { showDetails, onToggleDetails, theme, onToggleTheme, environments, onManageEnvironments, ref } = props
   const { collapsedGroups, onToggleGroup } = props
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -327,6 +329,7 @@ export function Sidebar(props: Props) {
                     onSelect={setSelectedKey}
                     onOpenFile={onOpenFile}
                     onOpenLog={onOpenLog}
+                    onOpenQueue={onOpenQueue}
                     onOpenToSide={onOpenToSide}
                     onFollowFile={onFollowFile}
                     onSaveFile={onSaveFile}

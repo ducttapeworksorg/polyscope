@@ -5,7 +5,7 @@ import { canFollowFile, isLog, tabName, type OpenTab } from '../workspace'
 import { t } from '../i18n'
 import { uiFor } from '../source-types'
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu'
-import { CloseIcon, FileIcon, LogIcon, MinimapIcon, ReloadIcon } from './icons'
+import { CloseIcon, FileIcon, LogIcon, MinimapIcon, QueueIcon, ReloadIcon } from './icons'
 
 interface Props {
   tabs: OpenTab[]
@@ -217,7 +217,7 @@ export function Tabs(props: Props) {
               onContextMenu={(e) => openMenu(e, { tab })}
               onKeyDown={(e) => onTabKeyDown(e, tab)}
             >
-              <span className="tab__icon">{isLog(tab.file) ? <LogIcon /> : <FileIcon />}</span>
+              <span className="tab__icon">{isLog(tab.file) ? <LogIcon /> : tab.file.view === 'messages' ? <QueueIcon /> : <FileIcon />}</span>
               <span className="tab__label">{tabName(tab)}</span>
               {/* Delete closes the tab from the keyboard, so the button isn't a stop for Tab of its own. */}
               <button

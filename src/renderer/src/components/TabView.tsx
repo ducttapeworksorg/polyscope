@@ -8,6 +8,8 @@ import { logLevels } from '../log-level'
 import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
+import { MessageList } from './MessageList'
+import { MessageToolbar } from './MessageToolbar'
 import type { TabsModel } from './use-tabs'
 import { Viewer, type ShownLines } from './Viewer'
 
@@ -126,6 +128,15 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           {...(onSaveCopy && { onSaveCopy: () => onSaveCopy(activeTab) })}
         />
       )}
+      {activeTab?.file.view === 'messages' && (
+        <MessageToolbar
+          key={activeTab.key}
+          queue={activeTab.file}
+          onChangeFirstNMessages={(count) => void model.changeFirstNMessages(activeTab.key, count)}
+          onLoadMore={() => model.loadMoreMessages(activeTab.key)}
+          onRefresh={() => model.reopenTabAs(activeTab.key)}
+        />
+      )}
       <div
         id={panelId}
         className="viewer"
@@ -149,6 +160,14 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           onLevelCounts={noteLevelCounts}
           paneActive={paneActive}
         />
+        {activeTab?.file.view === 'messages' && (
+          <MessageList
+            key={activeTab.key}
+            queue={activeTab.file}
+            connected={connection.state === 'connected'}
+            onDetailsNeeded={(messageIds) => void model.loadMessageDetails(activeTab.key, messageIds)}
+          />
+        )}
         {!activeTab && children}
       </div>
     </>

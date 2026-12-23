@@ -3,11 +3,11 @@ import { queuePathOf, queuesPath, type QueueNode } from '@shared/core-api'
 import { createIbmMqMessageSource, type IbmMqTarget } from './ibm-mq-message-source'
 import { describeMessageSourceContract } from './message-source-contract'
 import { isMqRead, startTestMqweb, type TestMqweb } from './mqweb-test-server'
-import { testMqTarget } from './mq-test-broker'
+import { brokerStateOf, testMqTarget } from './mq-test-broker'
 
-const capabilities = { queueDepth: true }
+const capabilities = { queueDepth: true, messageTime: false }
 /** The Queues tests/mq/broker.sh seeds, which the stand-in has too. */
-const seeded = { queue: 'ORDERS.IN', deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE', systemPrefix: 'SYSTEM.' }
+const seeded = { queue: 'ORDERS.IN', payloads: ['one', 'two', 'three'], emptyQueue: 'ORDERS.EMPTY', deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE', systemPrefix: 'SYSTEM.' }
 
 const targetOf = ({ url, user, password }: TestMqweb): IbmMqTarget => ({ host: url, queueManager: 'QM1', signIn: { user, password }, verifyTls: true, proxyUrl: '' })
 
@@ -19,7 +19,8 @@ describe('IBM MQ against a stand-in mqweb', () => {
       deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE',
       queues: [
         { name: 'SYSTEM.ADMIN.COMMAND.QUEUE' },
-        { name: 'ORDERS.IN', depth: 3 },
+        { name: 'ORDERS.IN', messages: seeded.payloads.map((payload) => ({ payload })) },
+        { name: 'ORDERS.EMPTY' },
         { name: 'ORDERS.ALIAS', type: 'alias', target: 'ORDERS.IN' },
         { name: 'ORDERS.REMOTE', type: 'remote' },
         { name: 'ORDERS.REMOTE.ALIAS', type: 'alias', target: 'ORDERS.REMOTE' },
@@ -35,12 +36,17 @@ describe('IBM MQ against a stand-in mqweb', () => {
     expect(mqweb.requests.filter((request) => !isMqRead(request))).toEqual([])
   })
 
-  describeMessageSourceContract('IBM MQ', capabilities, async () => ({ messageSource: createIbmMqMessageSource(targetOf(mqweb)), ...seeded }))
+  const untouched = async () => {
+    const messages = mqweb.queues.find(({ name }) => name === seeded.queue)?.messages ?? []
+    return { depth: messages.length, deliveries: messages.map(({ backouts = 0 }) => backouts) }
+  }
+  describeMessageSourceContract('IBM MQ', capabilities, async () => ({ messageSource: createIbmMqMessageSource(targetOf(mqweb)), untouched, ...seeded }))
 })
 
-// Its certificate is its own, so the checks go over TLS with it trusted, signed in as a user with only MQWebAdminRO.
+// Its certificate is its own, so the checks go over TLS with it trusted, signed in as a user with only the roles it takes.
 describe.skipIf(!testMqTarget)('IBM MQ against the test broker', { timeout: 20_000 }, () => {
-  describeMessageSourceContract('IBM MQ', capabilities, async () => ({ messageSource: createIbmMqMessageSource(await testMqTarget!()), ...seeded }))
+  const untouched = () => brokerStateOf(seeded.queue)
+  describeMessageSourceContract('IBM MQ', capabilities, async () => ({ messageSource: createIbmMqMessageSource(await testMqTarget!()), untouched, ...seeded }))
 
   it('lists local and alias queues alone, an alias as deep as the queue it stands for', async () => {
     const { nodes } = await createIbmMqMessageSource(await testMqTarget!()).listPage(queuesPath)
@@ -48,7 +54,12 @@ describe.skipIf(!testMqTarget)('IBM MQ against the test broker', { timeout: 20_0
 
     expect(ours).toEqual([
       { kind: 'queue', name: 'ORDERS.ALIAS', path: queuePathOf('ORDERS.ALIAS'), depth: 3 },
+      { kind: 'queue', name: 'ORDERS.BINARY', path: queuePathOf('ORDERS.BINARY'), depth: 1 },
+      { kind: 'queue', name: 'ORDERS.EMPTY', path: queuePathOf('ORDERS.EMPTY'), depth: 0 },
       { kind: 'queue', name: 'ORDERS.IN', path: queuePathOf('ORDERS.IN'), depth: 3 },
+      { kind: 'queue', name: 'ORDERS.NOGET', path: queuePathOf('ORDERS.NOGET'), depth: 1 },
+      { kind: 'queue', name: 'ORDERS.NOGET.ALIAS', path: queuePathOf('ORDERS.NOGET.ALIAS'), depth: 1 },
+      { kind: 'queue', name: 'ORDERS.PRIORITY', path: queuePathOf('ORDERS.PRIORITY'), depth: 2 },
       { kind: 'queue', name: 'ORDERS.REMOTE.ALIAS', path: queuePathOf('ORDERS.REMOTE.ALIAS') },
       { kind: 'queue', name: 'ORDERS.TOPIC.ALIAS', path: queuePathOf('ORDERS.TOPIC.ALIAS') },
       { kind: 'queue', name: 'orders/in%1', path: queuePathOf('orders/in%1'), depth: 0 }

@@ -40,7 +40,7 @@ interface OpenPicker {
 
 /**
  * Facts about the active tab: its Environment and where it's from, then a file's size, modified time,
- * encoding and language, or how many lines of a Log Stream are shown. The app's own update and version end it.
+ * encoding and language, or how many lines of a Log Stream, or Messages of a Queue, are shown. The app's own update and version end it.
  */
 export function StatusBar({ activeTab, environment, onPickEncoding, onPickLanguage, logLineCount, update, version }: Props) {
   const [picker, setPicker] = useState<OpenPicker | null>(null)
@@ -98,6 +98,10 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
           <span className="statusbar__item statusbar__item--end">{file.view === 'log' && (logLineCount === undefined ? lineCount(file.content) : lineCountLabel(logLineCount))}</span>
           <span className="statusbar__item">{languageName('log')}</span>
         </>
+      ) : file.view === 'messages' ? (
+        <span className="statusbar__item statusbar__item--end">
+          {file.messages.length === 1 ? t('status.oneMessage') : t('status.messages', { count: formatCount(file.messages.length) })}
+        </span>
       ) : (
         <>
           <span className="statusbar__item statusbar__item--end" title={t('status.size')}>
@@ -205,7 +209,7 @@ function VersionItem({ version }: { version: string | null }) {
 
 /** What the encoding item says: the encoding text was decoded with, or how undecoded bytes are shown. */
 function statusEncoding({ file }: OpenTab) {
-  if (isLog(file)) return ''
+  if (isLog(file) || file.view === 'messages') return ''
   if (file.view === 'editor' || file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
   // A large file's dump stops short of its end, and says so; a Large compressed file's length isn't known, so it may.

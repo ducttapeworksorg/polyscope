@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { LargeFile, LogNode, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
+import type { LargeFile, LogNode, PeekedQueue, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
 import {
   addEarlierLines,
+  addMessageDetails,
+  addPeekedPage,
   dropEarlier,
   earlierOf,
   activateTab,
@@ -532,6 +534,42 @@ describe('reading further back in a log view', () => {
 
     expect(onlyTab(reopened)).not.toHaveProperty('loadedEarlier')
     expect(earlierOf(onlyTab(reopened))).toBe('e1')
+  })
+})
+
+describe('a Peeked Queue’s Message list', () => {
+  const peeked = (ids: string[], cursor?: string): PeekedQueue => ({
+    view: 'messages',
+    path: 'queues/in',
+    name: 'in',
+    firstNMessages: 2,
+    messages: ids.map((id) => ({ id })),
+    peekedAt: 0,
+    offersTime: false,
+    ...(cursor !== undefined && { cursor })
+  })
+  const opened = (queue: PeekedQueue) => openTab(emptyWorkspace, { key: 'q', source, file: queue })
+  const shownIn = (ws: Workspace) => ws.panes[0]!.tabs[0]!
+
+  it('has the next page added after the Messages it shows, to the last, and is pinned', () => {
+    const second = addPeekedPage(opened(peeked(['a', 'b'], 'after b')), 'q', 'after b', peeked(['c', 'd'], 'after d'))
+    expect(shownIn(second)).toMatchObject({ pinned: true, file: peeked(['a', 'b', 'c', 'd'], 'after d') })
+
+    const last = addPeekedPage(second, 'q', 'after d', peeked(['e']))
+    expect(shownIn(last).file).toEqual(peeked(['a', 'b', 'c', 'd', 'e']))
+  })
+
+  it('isn’t given a page of a Peek before it was refreshed, nor the same one twice', () => {
+    const refreshed = reopenTab(opened(peeked(['a', 'b'], 'after b')), 'q', peeked(['x']))
+    expect(addPeekedPage(refreshed, 'q', 'after b', peeked(['c']))).toBe(refreshed)
+
+    const added = addPeekedPage(opened(peeked(['a', 'b'], 'after b')), 'q', 'after b', peeked(['c'], 'after c'))
+    expect(addPeekedPage(added, 'q', 'after b', peeked(['c'], 'after c'))).toBe(added)
+  })
+
+  it('is given its Messages’ details as they’re read, staying the preview tab', () => {
+    const ws = addMessageDetails(opened(peeked(['a', 'b'])), 'q', new Map([['b', { state: 'gone' }], ['z', { state: 'gone' }]]))
+    expect(shownIn(ws)).toMatchObject({ pinned: false, file: { messages: [{ id: 'a' }, { id: 'b', details: { state: 'gone' } }] } })
   })
 })
 

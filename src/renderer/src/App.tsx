@@ -85,12 +85,12 @@ export function App() {
   const paneAt = (index: number) => panesRef.current?.querySelectorAll<HTMLElement>(':scope > .pane')[index]
 
   /**
-   * Makes the Pane at `index` the active one and focuses what its active tab shows: the editor, a Large File's lines, or the button offered
+   * Makes the Pane at `index` the active one and focuses what its active tab shows: the editor, a Large File's lines, a Queue's Messages, or the button offered
    * in their place. Focusing it would make it active anyway, but a Pane may show nothing to focus.
    */
   const focusPane = (index: number) => {
     setWorkspace((ws) => activatePane(ws, index))
-    const shown = '.viewer__editor:not([hidden]) textarea, .large-file__scroller, .viewer__binary button'
+    const shown = '.viewer__editor:not([hidden]) textarea, .large-file__scroller, .message-list, .viewer__binary button'
     paneAt(index)?.querySelector('.viewer')?.querySelector<HTMLElement>(shown)?.focus(shownFocus)
   }
 
@@ -171,8 +171,13 @@ export function App() {
         update={update}
         onOpenFile={tabsModel.openFile}
         onOpenLog={tabsModel.openLog}
+        onOpenQueue={tabsModel.openQueue}
         onOpenToSide={(source, node) =>
-          void (node.kind === 'logStream' ? tabsModel.openLog(source, node, { toSide: true }) : tabsModel.openFile(source, node, { toSide: true }))
+          void (
+            node.kind === 'logStream' ? tabsModel.openLog(source, node, { toSide: true })
+            : node.kind === 'queue' ? tabsModel.openQueue(source, node, { toSide: true })
+            : tabsModel.openFile(source, node, { toSide: true })
+          )
         }
         onFollowFile={(source, node) => void tabsModel.followFile(source, node)}
         onSaveFile={(source, node) => void saveCopy(source, node.path, node.name)}

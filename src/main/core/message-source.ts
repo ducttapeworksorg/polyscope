@@ -1,9 +1,16 @@
-import type { MessageCapabilities, MessageNode, SourcePath } from '@shared/core-api'
+import type { MessageCapabilities, MessageDetails, MessageNode, MessageSummary, SourcePath } from '@shared/core-api'
 
 /** A page of the nodes under a node, with where the next page starts if there are more. */
 export interface MessagePage {
   nodes: MessageNode[]
   /** Lists the next page; left out on the last. */
+  cursor?: string
+}
+
+/** A page of the Messages waiting on a Queue, with where the next page starts if there are more. */
+export interface PeekedPage {
+  messages: MessageSummary[]
+  /** Peeks the next page; left out on the last. */
   cursor?: string
 }
 
@@ -23,6 +30,19 @@ export interface MessageSource {
    * afresh. Fails with NOT_FOUND for a path that isn't in the tree, NOT_A_FOLDER for a Queue's.
    */
   listPage(path: SourcePath, cursor?: string): Promise<MessagePage>
+  /**
+   * Peeks at most `count` of the Messages waiting on a Queue, in the order the broker would deliver them: the first, or
+   * those after the page `cursor` came with. The pages of one Peek don't show a Message twice, and leave out those that have
+   * since come in ahead of the ones shown, as far as the broker lets it tell. Fails with NOT_A_QUEUE for a path that isn't a Queue's, NOT_FOUND for a Queue that
+   * isn't there, and, rather than showing none, with QUEUE_NOT_BROWSABLE or QUEUE_BROWSING_DISABLED for one whose
+   * Messages can't be seen.
+   */
+  peek(path: SourcePath, options: { count: number; cursor?: string }): Promise<PeekedPage>
+  /**
+   * The details of Messages on a Queue, by ID, in the order asked: only from a Source Type whose `peek` leaves them out,
+   * as it reads each Message on its own to tell them.
+   */
+  peekDetails?(path: SourcePath, messageIds: string[]): Promise<MessageDetails[]>
   /** Lets go of what the Message Source holds open, once it's no longer used. */
   close?(): void
 }

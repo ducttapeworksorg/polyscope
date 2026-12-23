@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { EntryNode, LastNLines, LogStreamNode, OpenLogOptions, OpenOptions, SourceInfo } from '@shared/core-api'
+import { messageDetailsLimit, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo } from '@shared/core-api'
 import { core, CoreCallError, describeError } from '../core-client'
 import { createFollowFeed } from '../follow-feed'
 import type { LogLevel } from '../log-level'
@@ -8,6 +8,8 @@ import { sinceTimeOf, type SinceChoice } from '../since'
 import {
   activateTab,
   addEarlierLines,
+  addMessageDetails,
+  addPeekedPage,
   dropEarlier,
   earlierOf,
   activePaneOf,
@@ -66,7 +68,7 @@ export function useTabs({ onSourcesChanged }: Options) {
   const pendingOpens = useRef(new Map<string, Promise<TabContent>>())
   // The file asked for last; a slower read of one asked for earlier doesn't take over from it.
   const latestOpen = useRef<string | null>(null)
-  // The fetch of a log tab's lines asked for last, by tab key.
+  // The fetch of a log tab's lines, or Peek of a Queue's Messages, asked for last, by tab key.
   const latestLogFetch = useRef(new Map<string, object>())
   const [opening, setOpening] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -179,6 +181,10 @@ export function useTabs({ onSourcesChanged }: Options) {
   const openLog = (source: SourceInfo, node: Pick<LogStreamNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
     openInTab(source, node, options, () => readLog(source.id, { of: 'logStream', path: node.path, name: node.name, previous: false }, {}, true))
 
+  /** Opens a Queue, Peeking its first Messages. */
+  const openQueue = (source: SourceInfo, node: Pick<QueueNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
+    openInTab(source, node, options, () => core.peekQueue(source.id, node.path))
+
   /**
    * Follows a file in a log view, starting from its last lines: in its tab, if it's open (in the editor
    * or not), or else in a new one. Either way the tab is pinned, as following is working with it.
@@ -225,6 +231,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     const tab = findTab(workspace, key)
     if (!tab) return
     if (isLog(tab.file)) return reopenLog(key)
+    if (tab.file.view === 'messages') return peekAgain(key)
     const options = openAs ?? tab.openAs ?? {}
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
@@ -288,6 +295,65 @@ export function useTabs({ onSourcesChanged }: Options) {
       if (!failsInTab) return setOpenError(describeError(error))
       const failed: LogFailed = { view: 'logFailed', of: 'logStream', path: log.path, name: log.name, previous, lastNLines: shown ?? 'all', timestamps, message: describeError(error) }
       setWorkspace((ws) => reopenLogTab(ws, key, failed, podEventsOf))
+    }
+  }
+
+  /** Peeks a Queue's tab's first Messages again, as they are now: as many as asked for, or else as it was Peeked with. Pins the tab. */
+  const peekAgain = async (key: string, firstNMessages?: number) => {
+    const tab = findTab(workspace, key)
+    if (tab?.file.view !== 'messages') return
+    const { path, firstNMessages: shown } = tab.file
+    // Only the latest Peek for a tab lands, as with a log's lines.
+    const request = {}
+    latestLogFetch.current.set(key, request)
+    const isLatest = () => latestLogFetch.current.get(key) === request
+    setOpenError(null)
+    setWorkspace((ws) => pinTab(ws, key))
+    try {
+      const peeked = await core.peekQueue(tab.source.id, path, { firstNMessages: firstNMessages ?? shown })
+      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, peeked))
+    } catch (error) {
+      if (isLatest()) setOpenError(describeError(error))
+    }
+  }
+
+  /** Shows another number of a Queue's first Messages, and remembers it for the tab's Source. */
+  const changeFirstNMessages = async (key: string, firstNMessages: number) => {
+    const tab = findTab(workspace, key)
+    if (!tab) return
+    await Promise.all([
+      peekAgain(key, firstNMessages),
+      core.rememberFirstNMessages(tab.source.id, firstNMessages).then(onSourcesChanged, (error) => setOpenError(describeError(error)))
+    ])
+  }
+
+  /** Peeks the Messages after those a Queue's tab shows, as many as it was Peeked with, and shows them below. */
+  const loadMoreMessages = async (key: string) => {
+    const tab = findTab(workspace, key)
+    if (tab?.file.view !== 'messages' || tab.file.cursor === undefined) return
+    const { path, firstNMessages, cursor } = tab.file
+    setOpenError(null)
+    try {
+      const page = await core.peekQueue(tab.source.id, path, { firstNMessages, cursor })
+      setWorkspace((ws) => addPeekedPage(ws, key, cursor, page))
+    } catch (error) {
+      setOpenError(describeError(error))
+    }
+  }
+
+  /** Reads the details of Messages a Queue's tab shows without them, by ID. */
+  const loadMessageDetails = async (key: string, messageIds: string[]) => {
+    const tab = findTab(workspace, key)
+    if (tab?.file.view !== 'messages') return
+    const { path } = tab.file
+    try {
+      for (let from = 0; from < messageIds.length; from += messageDetailsLimit) {
+        const ids = messageIds.slice(from, from + messageDetailsLimit)
+        const details = await core.peekDetails(tab.source.id, path, ids)
+        setWorkspace((ws) => addMessageDetails(ws, key, new Map(ids.map((id, i) => [id, details[i]!]))))
+      }
+    } catch (error) {
+      setOpenError(describeError(error))
     }
   }
 
@@ -410,11 +476,15 @@ export function useTabs({ onSourcesChanged }: Options) {
     sourcesReloaded,
     openFile,
     openLog,
+    openQueue,
     followFile,
     followTab,
     reopenTabAs,
     reopenLog,
     changeLastNLines,
+    changeFirstNMessages,
+    loadMoreMessages,
+    loadMessageDetails,
     changeSince,
     toggleFollow,
     togglePrevious,

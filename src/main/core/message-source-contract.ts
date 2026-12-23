@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type QueueNode, type SourcePath } from '@shared/core-api'
+import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
 import type { MessageSource } from './message-source'
 
 export interface MessageContractSubject {
   messageSource: MessageSource
   /** The name of a Queue with exactly three Messages waiting on it, which isn't a Dead-letter Queue. */
   queue: string
+  /** Their payloads, short lines of text, in the order the broker would deliver them. */
+  payloads: string[]
+  /** The name of a Queue with nothing waiting on it. */
+  emptyQueue: string
+  /**
+   * What the broker itself, not the Message Source, says of `queue`: how many Messages are on it, and how many times each
+   * has been delivered or backed out. Reading it changes neither.
+   */
+  untouched(): Promise<{ depth: number; deliveries: number[] }>
   /** The name of a Dead-letter Queue. */
   deadLetterQueue: string
   /** What the names of the broker's own system queues, which it has some of, start with. */
@@ -22,6 +31,20 @@ async function listAll(source: MessageSource, path: SourcePath) {
     cursor = page.cursor
   } while (cursor !== undefined)
   return nodes
+}
+
+/** Every Message on a Queue, Peeked `count` at a time, each with its details. */
+async function peekAll(source: MessageSource, path: SourcePath, count: number) {
+  const pages: MessageSummary[][] = []
+  let cursor: string | undefined
+  do {
+    const page = await source.peek(path, { count, ...(cursor !== undefined && { cursor }) })
+    pages.push(page.messages)
+    cursor = page.cursor
+  } while (cursor !== undefined)
+  const messages = pages.flat()
+  const details = source.peekDetails ? await source.peekDetails(path, messages.map(({ id }) => id)) : messages.map((message) => message.details)
+  return { pages, messages, details }
 }
 
 const listQueues = async (source: MessageSource) => (await listAll(source, queuesPath)).filter((node): node is QueueNode => node.kind === 'queue')
@@ -76,6 +99,52 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
       const { messageSource } = await subject()
       const before = await listQueues(messageSource)
       expect(await listQueues(messageSource)).toEqual(before)
+    })
+
+    it('Peeks a Queue’s Messages in delivery order, a page at a time, with their sizes and previews', async () => {
+      const { messageSource, queue, payloads } = await subject()
+      const { pages, messages, details } = await peekAll(messageSource, queuePathOf(queue), 2)
+      expect(pages.map((page) => page.length)).toEqual([2, 1])
+      expect(new Set(messages.map(({ id }) => id)).size).toBe(3)
+      expect(details).toEqual(payloads.map((payload) => ({ state: 'read', size: Buffer.byteLength(payload), preview: payload })))
+    })
+
+    it('ends with the page the last Message is on', async () => {
+      const { messageSource, queue } = await subject()
+      const whole = await messageSource.peek(queuePathOf(queue), { count: 3 })
+      expect(whole.messages).toHaveLength(3)
+      expect(whole.cursor).toBeUndefined()
+    })
+
+    it('tells when its Messages were put, if its Source Type does', async () => {
+      const { messageSource, queue } = await subject()
+      const { messages } = await messageSource.peek(queuePathOf(queue), { count: 3 })
+      expect(messages.map(({ time }) => typeof time)).toEqual(messages.map(() => (capabilities.messageTime ? 'number' : 'undefined')))
+    })
+
+    it('Peeks an empty Queue as empty', async () => {
+      const { messageSource, emptyQueue } = await subject()
+      expect(await messageSource.peek(queuePathOf(emptyQueue), { count: 2 })).toEqual({ messages: [] })
+    })
+
+    it('Peeks only Queues that are there', async () => {
+      const { messageSource } = await subject()
+      await expect(messageSource.peek(queuePathOf('NO.SUCH.QUEUE'), { count: 2 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      for (const path of ['', queuesPath, 'nope']) await expect(messageSource.peek(path, { count: 2 }), path).rejects.toMatchObject({ code: 'NOT_A_QUEUE' })
+    })
+
+    it('only ever Peeks: whatever it’s asked, no Message is taken or delivered', async () => {
+      const { messageSource, queue, untouched } = await subject()
+      const before = await untouched()
+      expect(before).toMatchObject({ depth: 3, deliveries: [expect.any(Number), expect.any(Number), expect.any(Number)] })
+
+      const first = await peekAll(messageSource, queuePathOf(queue), 1)
+      await listAll(messageSource, queuesPath)
+      const second = await peekAll(messageSource, queuePathOf(queue), 2)
+      messageSource.close?.()
+
+      expect(second.messages).toEqual(first.messages)
+      expect(await untouched()).toEqual(before)
     })
 
     it('has nothing under a Queue', async () => {
