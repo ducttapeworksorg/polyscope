@@ -51,12 +51,13 @@ docker exec "$name" sh -c 'f=/var/mqm/web/installations/Installation1/servers/mq
 wait_for 60 curl -skf -m 5 -u "ro:$password" "$queues"
 
 # The queue manager's Dead-letter Queue is the image's own, DEV.DEAD.LETTER.QUEUE. The remote and model queues are there
-# not to be listed, and orders/in%1 is there for the characters in its name, which mean something in a path.
+# not to be listed, the topic alias not to be as deep as the queue its topic shares a name with, and orders/in%1 is there for the characters in its name, which mean something in a path.
 docker exec -i "$name" runmqsc QM1 > /dev/null << 'MQSC'
 DEFINE QLOCAL('ORDERS.IN') REPLACE
 DEFINE QALIAS('ORDERS.ALIAS') TARGET('ORDERS.IN') REPLACE
 DEFINE QREMOTE('ORDERS.REMOTE') RNAME('X') RQMNAME('QM2') XMITQ('') REPLACE
 DEFINE QALIAS('ORDERS.REMOTE.ALIAS') TARGET('ORDERS.REMOTE') REPLACE
+DEFINE QALIAS('ORDERS.TOPIC.ALIAS') TARGET('ORDERS.IN') TARGTYPE(TOPIC) REPLACE
 DEFINE QMODEL('ORDERS.MODEL') REPLACE
 DEFINE QLOCAL('orders/in%1') REPLACE
 MQSC

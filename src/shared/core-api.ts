@@ -884,6 +884,18 @@ export interface QueueNode {
 /** The path of the Queue named `name` in a Message Source's tree: its name escaped, as one may hold a '/'. */
 export const queuePathOf = (name: string): SourcePath => `${queuesPath}/${encodeURIComponent(name)}`
 
+/** The name of the Queue whose path `path` is, whether or not there's such a Queue; undefined for any other path. */
+export function queueNameOf(path: SourcePath): string | undefined {
+  if (!path.startsWith(`${queuesPath}/`)) return undefined
+  try {
+    const name = decodeURIComponent(path.slice(queuesPath.length + 1))
+    return name && queuePathOf(name) === path ? name : undefined
+  } catch {
+    // Not something encodeURIComponent wrote.
+    return undefined
+  }
+}
+
 export type TreeNode = EntryNode | LogNode | MessageNode | ErrorNode | MoreNode | FoldedNode
 
 /** A Host alias in the user's `~/.ssh/config`, with what the config says about it. */
@@ -1352,6 +1364,8 @@ export type CoreErrorCode =
   | 'CERTIFICATE_UNREADABLE'
   /** A server that answered, but isn't mqweb. */
   | 'NOT_MQWEB'
+  /** An mqweb whose REST API has no list of queues. */
+  | 'QUEUE_LIST_UNAVAILABLE'
   /** An IBM MQ user who signed in, but may not list Queues; the message is mqweb's. */
   | 'MQ_ROLE_REQUIRED'
   /** A TLS connection that failed for another reason than the server's certificate, like a server that doesn't speak TLS. */

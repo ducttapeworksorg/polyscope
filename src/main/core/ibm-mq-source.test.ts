@@ -181,7 +181,7 @@ describe('connecting an IBM MQ Source', () => {
 
     await expect(core.testConnection(settings())).resolves.toEqual({})
     expect(await core.listSources()).toEqual([])
-    expect(mqweb!.requests.map(({ path }) => path)).toContain('/ibmmq/rest/v1/admin/qmgr/QM1/queue?status=status.currentDepth')
+    expect(mqweb!.requests.map(({ path }) => path)).toContain('/ibmmq/rest/v1/admin/qmgr/QM1/queue?status=status.currentDepth&attributes=alias.targetName,alias.targetType')
   })
 
   it('says a server that isn’t there can’t be reached', () => expectError({}, 'UNREACHABLE', /ECONNREFUSED/))
@@ -210,6 +210,12 @@ describe('connecting an IBM MQ Source', () => {
     const failing = { status: 503, msgId: 'MQWB0055E', reasonCode: 2059, message: 'MQRC_Q_MGR_NOT_AVAILABLE.' }
     Object.assign(await mqwebWith(), { failing, failingMqsc: failing })
     await expectError({}, 'UNREACHABLE', /QM1 isn’t running/)
+  })
+
+  it('says an mqweb without version 1 of the API can’t list Queues', async () => {
+    const failing = { status: 404, msgId: 'MQWB0116E', message: 'The URI cannot be invoked as it does not correspond to an existing REST interface.' }
+    Object.assign(await mqwebWith(), { failing, failingMqsc: failing })
+    await expectError({}, 'QUEUE_LIST_UNAVAILABLE', /MQWB0116E/)
   })
 
   it('says a server that isn’t mqweb isn’t', async () => {
@@ -292,6 +298,14 @@ describe('signing in to mqweb with a client certificate', () => {
     await expect(core.testConnection(files.settings({ certFile: p12 }))).rejects.toMatchObject({ code: 'PASSPHRASE_REQUIRED' })
   })
 
+  it('takes a certificate replaced by one that isn’t encrypted, though a passphrase is still stored', async () => {
+    const files = await mutual()
+    const p12 = join(dir, 'open.p12')
+    execFileSync('openssl', ['pkcs12', '-export', '-in', files.cert, '-inkey', files.key, '-out', p12, '-passout', 'pass:'])
+
+    await expect(createCore().testConnection(files.settings({ certFile: p12, passphrase: 'open sesame' }))).resolves.toEqual({})
+  })
+
   it('says what’s wrong with a certificate it can’t use', async () => {
     const files = await mutual()
     const core = createCore()
@@ -331,7 +345,9 @@ describe('an IBM MQ Source’s tree', () => {
         { name: 'ORDERS.IN', depth: 7 },
         { name: 'ORDERS.DEAD', depth: 1 },
         { name: 'ORDERS.ALIAS', type: 'alias', target: 'ORDERS.IN' },
-        { name: 'ORDERS.TOPIC.ALIAS', type: 'alias', target: 'ORDERS.TOPIC' },
+        { name: 'ORDERS.REMOTE.ALIAS', type: 'alias', target: 'ORDERS.REMOTE' },
+        // Its topic shares a queue's name, but holds nothing.
+        { name: 'ORDERS.TOPIC.ALIAS', type: 'alias', target: 'ORDERS.IN', targetType: 'topic' },
         { name: 'ORDERS.REMOTE', type: 'remote' },
         { name: 'ORDERS.MODEL', type: 'model' },
         { name: 'payments/eu' }
@@ -342,6 +358,7 @@ describe('an IBM MQ Source’s tree', () => {
       { kind: 'queue', name: 'ORDERS.ALIAS', path: 'queues/ORDERS.ALIAS', depth: 7 },
       { kind: 'queue', name: 'ORDERS.DEAD', path: 'queues/ORDERS.DEAD', depth: 1, deadLetter: true },
       { kind: 'queue', name: 'ORDERS.IN', path: 'queues/ORDERS.IN', depth: 7 },
+      { kind: 'queue', name: 'ORDERS.REMOTE.ALIAS', path: 'queues/ORDERS.REMOTE.ALIAS' },
       { kind: 'queue', name: 'ORDERS.TOPIC.ALIAS', path: 'queues/ORDERS.TOPIC.ALIAS' },
       { kind: 'queue', name: 'payments/eu', path: 'queues/payments%2Feu', depth: 0 }
     ])
@@ -356,9 +373,13 @@ describe('an IBM MQ Source’s tree', () => {
     expect(await core.expand(id, queuesPath)).toMatchObject([{ name: 'ORDERS.IN' }, { name: 'SYSTEM.DEAD.LETTER.QUEUE', depth: 4, deadLetter: true }])
   })
 
-  it('still lists Queues, marking none, on an mqweb too old to tell which is the Dead-letter Queue', async () => {
+  it.each([
+    ['an mqweb too old to tell', { status: 400, msgId: 'MQWB0019E', message: 'The type is not valid.' }],
+    ['a user refused the command', { status: 403, msgId: 'MQWB0113E', message: 'No suitable role.' }],
+    ['a reverse proxy letting only GETs through', { status: 405 }]
+  ])('still lists Queues, marking none, when the Dead-letter Queue can’t be told: %s', async (_, failure) => {
     const { core, id } = await connected({ deadLetterQueue: 'ORDERS.IN' })
-    mqweb!.failingMqsc = { status: 400, msgId: 'MQWB0019E', message: 'The type is not valid.' }
+    mqweb!.failingMqsc = failure
 
     expect(await core.expand(id, queuesPath)).toEqual([{ kind: 'queue', name: 'ORDERS.IN', path: 'queues/ORDERS.IN', depth: 3 }])
   })

@@ -1443,11 +1443,12 @@ export function createCore(options: CoreOptions = {}): Core {
         if (!(error instanceof CoreError && error.code === 'UNSUPPORTED_SSH_OPTION')) throw error
       })
     }
-    if (target.type === 'ibmMq' && target.auth === 'password' && typed === undefined && (await secretFor(input, editing)) === undefined) {
-      throw new CoreError('PASSWORD_REQUIRED', 'An IBM MQ Source signing in with a password needs one')
-    }
-    if (overSsh?.server.auth === 'password' && typed === undefined && (await secretFor(input, editing)) === undefined) {
-      throw new CoreError('PASSWORD_REQUIRED', `${overSsh.who} signing in with a password needs one`)
+    const withPassword =
+      overSsh?.server.auth === 'password' ? overSsh.who
+      : target.type === 'ibmMq' && target.auth === 'password' ? 'An IBM MQ Source'
+      : undefined
+    if (withPassword && typed === undefined && (await secretFor(input, editing)) === undefined) {
+      throw new CoreError('PASSWORD_REQUIRED', `${withPassword} signing in with a password needs one`)
     }
     return { saved: { ...target, name, ...label }, ...(typed !== undefined && { secret: typed }) }
   }

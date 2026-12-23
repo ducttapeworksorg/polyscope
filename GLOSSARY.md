@@ -70,7 +70,7 @@ One message on a broker: its payload together with its headers and properties (i
 _Avoid_: event, record, entry (a log has **Log Entries**)
 
 **Queue**:
-A place on a broker where **Messages** wait, in order, until something takes them; its depth is how many are waiting. A broker's own system queues aren't shown.
+A place on a broker where **Messages** wait, in order, until something takes them; its depth is how many are waiting. A broker's own system queues aren't shown, but for one that's the **Dead-letter Queue**.
 
 **Dead-letter Queue**:
 A **Queue** a broker moves **Messages** to when they can't be delivered or have failed too often. Shown among the other **Queues**, marked as one.
