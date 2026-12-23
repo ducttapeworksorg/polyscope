@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import type { MessageSummary, PeekedQueue } from '@shared/core-api'
 import { t } from '../i18n'
 import { formatCount, formatDateTime, formatSize } from '../i18n/format'
-import { shortId } from '../workspace'
+import { shortId } from '../message-properties'
 
 interface Props {
   queue: PeekedQueue

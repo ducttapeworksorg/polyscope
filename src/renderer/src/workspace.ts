@@ -23,6 +23,7 @@ import type {
 import { canPrettyPrint, followableSourceTypes, kubernetesEventsCapabilities, kubernetesEventsOf, kubernetesEventsPath, kubernetesEventsRowOf, kubernetesPodEventsOf } from '@shared/core-api'
 import { t } from './i18n'
 import type { LogLevel } from './log-level'
+import { shortId } from './message-properties'
 import type { SinceChoice } from './since'
 
 /**
@@ -108,9 +109,6 @@ export const noEventsNote = ({ source, file }: Pick<OpenTab, 'source' | 'file'>)
   const kind = file.view === 'log' && file.of === 'logStream' && file.content === '' ? eventsKind(source, file.path) : undefined
   return kind && (kind === 'namespace' ? t('viewer.noEvents') : t('viewer.noEventsOf', { name: file.name }))
 }
-
-/** The end of a long Message ID, whose start may be the same for every Message: a queue manager's always is. */
-export const shortId = (id: string) => (id.length > 20 ? `…${id.slice(-16)}` : id)
 
 /**
  * What a tab is called: its file's or container's name, Events or a pod's or Workload's Events, marked for a Previous Log,

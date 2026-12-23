@@ -301,9 +301,10 @@ Besides the core, the main process owns what needs the OS: native folder and fil
 1. Creates the core over the extension's global storage folder, with secrets in VS Code's `SecretStorage` (`secret-storage.ts`).
 2. Registers a read-only **`FileSystemProvider`** for the `polyscope://<sourceId>/<path>` scheme (`file-provider.ts`, `polyscope-uri.ts`), so VS Code's own editor can open Source files.
 3. Registers the **sidebar webview view** (`sidebar-view.ts`), which shows Polyscope's Sources pane.
-4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams and Large Files, which VS Code's editor can't show (ADR 0005).
+4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams, Queues, Messages and Large Files, which VS Code's editor can't show (ADR 0005).
 5. Decorates `polyscope://` tabs with their Environment's colour (`tab-decorations.ts`, `environment-colors.ts`).
-6. Saves copies of files and log views' lines where VS Code's Save dialog says, showing each in a progress notification with Cancel (`save-progress.ts`).
+6. Highlights the Messages open in VS Code's editor and shows their properties in its hover (`message-documents.ts`).
+7. Saves copies of files, log views' lines and Messages where VS Code's Save dialog says, showing each in a progress notification with Cancel (`save-progress.ts`).
 
 Its `open()` function decides where each thing the sidebar asks for goes, depending on `polyscope.ownViewer`:
 
@@ -317,9 +318,10 @@ flowchart LR
   OV1 -- no --> Lim{over open-anyway limit?}
   Lim -- no --> Editor
   Lim -- yes --> Refuse["Refuse, offer to turn ownViewer on"]
-  K -- "log / follow" --> OV2{ownViewer on?}
+  K -- queue --> Viewer
+  K -- "log / follow / message" --> OV2{ownViewer on?}
   OV2 -- yes --> Viewer
-  OV2 -- "no (log only)" --> Editor
+  OV2 -- "no (log and message only)" --> Editor
 ```
 
 ### 4. Bridge (`src/preload` and `src/extension/bridge`)
@@ -477,7 +479,7 @@ The same pattern covers Large Files (`openFile` → `largeFileId` → `LargeFile
 | `src/shared` | Nothing outside itself | Node, DOM, Electron, VS Code, React |
 | `src/main/core` | `src/shared`, Node, SDKs (AWS, Kubernetes) | Electron, `vscode`, renderer code |
 | `src/main` (outside `core`) | Core, shared, Electron | `vscode`, renderer components |
-| `src/extension` | Core, shared, `vscode`, a few framework-free renderer helpers (`i18n`, `environments.ts`) | Electron, React components |
+| `src/extension` | Core, shared, `vscode`, a few framework-free renderer helpers (`i18n`, `environments.ts`, `message-properties.ts`) | Electron, React components |
 | `src/preload` | Shared, Electron's `contextBridge`/`ipcRenderer` | Core |
 | `src/renderer` | Shared, `core-client.ts`, React, Monaco | Core, Node, Electron, `vscode` |
 

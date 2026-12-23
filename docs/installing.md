@@ -102,22 +102,25 @@ Files open in VS Code's own editor, read-only, so its tabs, search, highlighting
 
 ![Local logs open in VS Code's editor, their tabs tinted with the staging Environment's colour](images/vscode-local-files.png)
 
-What VS Code's editor can't do opens in a Polyscope viewer tab instead: a file you **Follow**, a **Log Stream** with its toolbar (a Kubernetes or Docker container's log, a CloudWatch log, or a systemd unit's journal), and a **Large File**, which a viewer tab can page through without downloading all of it. Closing a viewer tab stops its Follow. VS Code reopens your editor tabs when it reloads, but not Polyscope's viewer tabs.
+What VS Code's editor can't do opens in a Polyscope viewer tab instead: a file you **Follow**, a **Log Stream** with its toolbar (a Kubernetes or Docker container's log, a CloudWatch log, or a systemd unit's journal), a **Large File**, which a viewer tab can page through without downloading all of it, and a **Queue** of an IBM MQ Source, as the list of its Messages. Each **Message** you open from the list gets a viewer tab of its own, with its properties above its payload (see [IBM MQ](sources.md#ibm-mq)). Closing a viewer tab stops its Follow. VS Code reopens your editor tabs when it reloads, but not Polyscope's viewer tabs.
 
 ![A Large File in a Polyscope viewer tab, listing every line matching a search](images/vscode-large-file.png)
 
-VS Code's **Polyscope: Own Viewer** setting (`polyscope.ownViewer`, on by default) chooses this. **Open VS Code settings** in Polyscope's Settings goes straight to it. Turn it off to open everything in VS Code's editor:
+VS Code's **Polyscope: Own Viewer** setting (`polyscope.ownViewer`, on by default) chooses this. **Open VS Code settings** in Polyscope's Settings goes straight to it. Turn it off to open everything but a Queue's list of Messages in VS Code's editor:
 
 - Log Streams open as a snapshot of their Last N lines.
 - Follow isn't offered.
 - A restarted container's **Previous Log** can't be opened: it's switched to with the **Previous** toggle in a log's toolbar, which VS Code's editor doesn't have.
+- A Message opens as its payload alone, with its properties in the hover: point at the payload to see them. One whose payload can't be read says why instead. There's no **Pretty-print**.
 - A Large File opens only if it's within Polyscope's "open anyway" limit. A bigger one is refused, with an offer to turn the setting back on.
 
-**Save a copy…** is on a file's right-click menu in Polyscope's sidebar, in a Large File's viewer tab, and in a log's viewer tab, where it saves the lines the tab holds, as in the app (see [Save a copy](reading.md#save-a-copy)). VS Code's Save dialog asks where, suggesting the file's name in your workspace's folder, or in your home folder if there's none; under Remote-SSH, WSL or a Dev Container, that's on the remote machine, where VS Code's own **Save As** would put it, and the copy is saved there. A VS Code notification shows how a save is going, with **Cancel**; a cancelled save leaves nothing behind. Files open in VS Code's editor are saved with its own **Save As**.
+**Save a copy…** is on a file's right-click menu in Polyscope's sidebar, in a Large File's viewer tab, and in a log's viewer tab, where it saves the lines the tab holds, and in a Message's viewer tab, as in the app (see [Save a copy](reading.md#save-a-copy)). VS Code's Save dialog asks where, suggesting the file's name in your workspace's folder, or in your home folder if there's none; under Remote-SSH, WSL or a Dev Container, that's on the remote machine, where VS Code's own **Save As** would put it, and the copy is saved there. A VS Code notification shows how a save is going, with **Cancel**; a cancelled save leaves nothing behind. Files open in VS Code's editor are saved with its own **Save As**.
 
 The sidebar and viewer tabs take the colours of your VS Code theme and follow it when it changes. Environment and status colours stay Polyscope's.
 
 ### Its own Sources
+
+Under Remote-SSH, WSL and Dev Containers, the extension runs on the remote machine, so its Sources, IBM MQ and Solace ones included, reach what they read from there.
 
 The extension keeps its own Sources, Environments and settings, apart from the app's. Sources you've added in the app don't appear in the extension, nor the other way round. Add them again in each. AWS secret keys (S3 and CloudWatch Logs), Azure connection strings and SASs, SSH passwords and key passphrases, and IBM MQ and Solace passwords and client certificate passphrases, are kept in VS Code's secret storage, which your operating system's keychain encrypts where it has one.
 

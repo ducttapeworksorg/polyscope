@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import type { MessageProperties, OpenedMessage } from '@shared/core-api'
 import { t } from '../i18n'
-import { formatCount, formatDateTime } from '../i18n/format'
+import { formatDateTime } from '../i18n/format'
+import { propertiesShown } from '../message-properties'
 import { editorTextOf, offersPretty, type OpenTab } from '../workspace'
 import { SaveCopyButton } from './FileToolbar'
 import { Toggle } from './LogToolbar'
@@ -60,23 +61,17 @@ export function OpenedMessageToolbar({ tab, message, onToggleWrap, onTogglePrett
 
 /** What a Message says beside its payload, above it: what its broker told, and its user properties under their own heading. */
 export function MessagePropertiesPanel({ properties }: { properties: MessageProperties }) {
-  const { id, correlationId, replyTo, priority, expiresAt, persistent, redeliveryCount, time, format, userProperties = [] } = properties
+  const { userProperties = [] } = properties
   return (
     <details className="message-properties" role="group" aria-label={t('message.properties')} open>
       <summary>{t('message.properties')}</summary>
       <div className="message-properties__body">
         <dl className="message-properties__grid">
-          <Property name={t('message.id')}>{id}</Property>
-          <Property name={t('message.correlationId')}>{correlationId}</Property>
-          <Property name={t('message.replyTo')}>{replyTo}</Property>
-          <Property name={t('message.time')}>{time !== undefined && formatDateTime(time)}</Property>
-          <Property name={t('message.priority')}>{priority !== undefined && formatCount(priority)}</Property>
-          <Property name={t('message.expiresAt')}>{expiresAt === 'never' ? t('message.expiresAt.never') : expiresAt !== undefined && formatDateTime(expiresAt)}</Property>
-          <Property name={t('message.redeliveryCount')} tooltip={t('message.redeliveryCount.tooltip')}>
-            {redeliveryCount !== undefined && formatCount(redeliveryCount)}
-          </Property>
-          <Property name={t('message.persistent')}>{persistent !== undefined && t(persistent ? 'message.persistent.yes' : 'message.persistent.no')}</Property>
-          <Property name={t('message.format')}>{format}</Property>
+          {propertiesShown(properties).map(({ name, value, tooltip }) => (
+            <Property key={name} name={name} tooltip={tooltip}>
+              {value}
+            </Property>
+          ))}
         </dl>
         {userProperties.length > 0 && (
           <>
@@ -96,9 +91,8 @@ export function MessagePropertiesPanel({ properties }: { properties: MessageProp
   )
 }
 
-/** One property; nothing for one the broker doesn't tell. */
-function Property({ name, tooltip, children }: { name: string; tooltip?: string; children: ReactNode }) {
-  if (children === undefined || children === false) return null
+/** One property. */
+function Property({ name, tooltip, children }: { name: string; tooltip?: string | undefined; children: ReactNode }) {
   return (
     <div className="message-properties__pair">
       <dt title={tooltip}>{name}</dt>

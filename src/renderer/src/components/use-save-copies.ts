@@ -3,8 +3,9 @@ import type { CoreResult, OpenedMessage, SaveCopyStarted, SourceInfo, SourcePath
 import { core } from '../core-client'
 import { logCopyOf } from '../log-copy'
 import { messageCopyOf } from '../message-copy'
+import { shortId } from '../message-properties'
 import { dismissSave, noSaveCopies, noteSaveEvent, startSave, type ShownSave } from '../save-copies'
-import { shortId, tabName, type OpenTab } from '../workspace'
+import { tabName, type OpenTab } from '../workspace'
 
 /** How long a save that's done stays shown, in milliseconds; one that failed stays until dismissed. */
 const savedShownFor = 6_000
