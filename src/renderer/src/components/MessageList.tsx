@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react'
 import type { MessageSummary, PeekedQueue } from '@shared/core-api'
 import { t } from '../i18n'
 import { formatCount, formatDateTime, formatSize } from '../i18n/format'
@@ -32,6 +32,9 @@ const overscan = 10
 
 /** How long the rows in view stay put before their details are read, so scrolling past thousands doesn't read them all. */
 const settleTime = 100
+
+/** How soon, in milliseconds, and how near, in pixels, a second click has to follow a first to make a double-click. */
+const doubleClick = { time: 500, distance: 5 }
 
 /**
  * A Peeked Queue's Messages, in delivery order: each one's ID, and what its broker tells of it, with its size and a
@@ -102,6 +105,21 @@ export function MessageList({ queue, connected, onDetailsNeeded, onOpen, place, 
   const select = (index: number) => {
     setSelection({ peekedAt, index })
     keepPlace(index)
+  }
+
+  /**
+   * Previews the Message clicked, and pins it if a second click follows, wherever that lands: by then the Message may have
+   * opened in the list's place, so the list wouldn't be told of a double-click.
+   */
+  const onRowClick = (first: MouseEvent, index: number) => {
+    const { id } = messages[index]!
+    select(index)
+    onOpen(id, { pinned: false })
+    const onNext = (next: globalThis.MouseEvent) => {
+      const near = Math.hypot(next.clientX - first.clientX, next.clientY - first.clientY) <= doubleClick.distance
+      if (next.button === 0 && near && next.timeStamp - first.timeStamp <= doubleClick.time) onOpen(id, { pinned: true })
+    }
+    window.addEventListener('mousedown', onNext, { capture: true, once: true })
   }
 
   /** Up, Down, Page Up, Page Down, Home and End move the selection, scrolling it into view; Space previews its Message, and Enter opens it in a tab of its own. */
@@ -175,11 +193,7 @@ export function MessageList({ queue, connected, onDetailsNeeded, onOpen, place, 
               aria-rowindex={from + i + 2}
               aria-selected={from + i === selected}
               className={`message-list__row ${from + i === selected ? 'is-selected' : ''}`}
-              onClick={() => {
-                select(from + i)
-                onOpen(message.id, { pinned: false })
-              }}
-              onDoubleClick={() => onOpen(message.id, { pinned: true })}
+              onClick={(event) => onRowClick(event, from + i)}
             >
               <span role="gridcell" className="message-list__number">
                 {formatCount(from + i + 1)}

@@ -19,6 +19,7 @@ import {
   findTab,
   followIdsOf,
   isLog,
+  isSameMessage,
   largeFileIdsOf,
   reviseTabs,
   logShownBy,
@@ -35,6 +36,7 @@ import {
   reopenLogTab,
   reopenTab,
   setLogView,
+  setOpenAs,
   shortId,
   showPayload,
   toggleLevel as toggleTabLevel,
@@ -44,6 +46,7 @@ import {
   type TabContent,
   type Workspace
 } from '../workspace'
+import type { MessageListPlace } from './MessageList'
 import { nodeKey } from './SourceTree'
 
 interface Options {
@@ -67,6 +70,11 @@ const sameTarget = (a: SourceInfo, b: SourceInfo) => targetOf(a) === targetOf(b)
  */
 export function useTabs({ onSourcesChanged }: Options) {
   const [workspace, setWorkspace] = useState<Workspace>(emptyWorkspace)
+  // As last rendered, for what a call finds changed once it's answered.
+  const latestWorkspace = useRef(workspace)
+  latestWorkspace.current = workspace
+  // Where each Queue's Message list was left, by tab, so coming back from a Message finds it there, in whichever Pane.
+  const messageListPlaces = useRef(new Map<string, MessageListPlace>())
   // Files and logs being opened, by tab key, so a double-click's second click waits for the first instead of reading again.
   const pendingOpens = useRef(new Map<string, Promise<TabContent>>())
   // The file asked for last; a slower read of one asked for earlier doesn't take over from it.
@@ -319,11 +327,13 @@ export function useTabs({ onSourcesChanged }: Options) {
   const decodeMessage = async (key: string, { encoding }: OpenOptions) => {
     const file = findTab(workspace, key)?.file
     if (file?.view !== 'message' || file.payload.state !== 'read') return
-    const isLatest = startFetch(key)
+    // Apart from reading it again, which goes on, and is then shown in this encoding.
+    const isLatest = startFetch(`${key} encoding`)
     setOpenError(null)
+    setWorkspace((ws) => setOpenAs(ws, key, encoding ? { encoding } : {}))
     try {
       const payload = await core.decodePayload(file.payload, encoding)
-      if (isLatest()) setWorkspace((ws) => showPayload(ws, key, payload, encoding ? { encoding } : {}))
+      if (isLatest()) setWorkspace((ws) => showPayload(ws, key, payload))
     } catch (error) {
       if (isLatest()) setOpenError(describeError(error))
     }
@@ -334,13 +344,18 @@ export function useTabs({ onSourcesChanged }: Options) {
     const tab = findTab(workspace, key)
     if (tab?.file.view !== 'message') return
     const { queuePath, name } = tab.file
-    const openAs = tab.openAs?.encoding ? { encoding: tab.openAs.encoding } : {}
+    const shown = tab.file
     const isLatest = startFetch(key)
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
     try {
-      const file = await core.openMessage(tab.source.id, queuePath, name, openAs)
-      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, file, openAs))
+      const file = await core.openMessage(tab.source.id, queuePath, name)
+      if (!isLatest()) return
+      if (!isSameMessage(shown, file)) return setWorkspace((ws) => markMessageGone(ws, key))
+      // In the encoding picked by now, which may have been while it was read.
+      const encoding = findTab(latestWorkspace.current, key)?.openAs?.encoding
+      const payload = encoding && file.payload.state === 'read' ? await core.decodePayload(file.payload, encoding) : file.payload
+      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, { ...file, payload }, encoding ? { encoding } : {}))
     } catch (error) {
       if (!isLatest()) return
       if (error instanceof CoreCallError && error.code === 'MESSAGE_GONE') setWorkspace((ws) => markMessageGone(ws, key))
@@ -528,6 +543,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     openLog,
     openQueue,
     openMessage,
+    messageListPlaces: messageListPlaces.current,
     followFile,
     followTab,
     reopenTabAs,

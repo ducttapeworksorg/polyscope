@@ -25,6 +25,7 @@ import {
   largeFileIdsOf,
   reviseTabs,
   hiddenLevelsOf,
+  isSameMessage,
   markLogStreamGone,
   markMessageGone,
   showPayload,
@@ -556,10 +557,23 @@ describe('a Message’s tab', () => {
     expect(shownIn(reopenTab(gone, 'm', message('a')))).not.toHaveProperty('messageGone')
   })
 
+  it('isn’t given another Message in its place when it shared its ID and has been taken', () => {
+    const shared = { ...message('a'), idShared: true as const }
+    const other: OpenedMessage = { ...message('a'), payload: { ...payload, content: 'two', bytes: 'dHdv' } }
+    expect(isSameMessage(shared, message('a'))).toBe(true)
+    expect(isSameMessage(shared, other)).toBe(false)
+    expect(isSameMessage(message('a'), other)).toBe(true)
+  })
+
+  it('isn’t given an encoding of a payload it no longer shows', () => {
+    const reread = reopenTab(opened, 'm', { ...message('a'), payload: { ...payload, bytes: 'dHdv' } })
+    expect(showPayload(reread, 'm', { ...payload, encoding: 'latin1' })).toEqual(reread)
+  })
+
   it('shows its payload in another encoding, still gone if it was', () => {
     const latin1: PayloadText = { ...payload, content: 'ZoÃ«', encoding: 'latin1' }
-    const shown = shownIn(showPayload(markMessageGone(opened, 'm'), 'm', latin1, { encoding: 'latin1' }))
-    expect(shown).toMatchObject({ messageGone: true, pinned: true, openAs: { encoding: 'latin1' }, file: { ...message('a'), payload: latin1 } })
+    const shown = shownIn(showPayload(markMessageGone(opened, 'm'), 'm', latin1))
+    expect(shown).toMatchObject({ messageGone: true, file: { ...message('a'), payload: latin1 } })
   })
 })
 

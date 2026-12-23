@@ -518,9 +518,23 @@ export const markPodGone = (ws: Workspace, key: string, pod: string): Workspace 
 /** Marks a Message's tab as showing what was last Peeked of a Message that has since left its Queue. */
 export const markMessageGone = (ws: Workspace, key: string): Workspace => updateTab(ws, key, { messageGone: true })
 
-/** Shows a Message's payload as decoded another way, remembering how for when it's read again, and pins its tab. */
-export const showPayload = (ws: Workspace, key: string, payload: PayloadText, openAs: OpenOptions): Workspace =>
-  updateTab(ws, key, (tab) => (tab.file.view === 'message' ? { ...tab, file: { ...tab.file, payload }, openAs, pinned: true } : tab))
+/** Notes how a tab's Message is asked to be decoded, for when it's read again too, and pins the tab. */
+export const setOpenAs = (ws: Workspace, key: string, openAs: OpenOptions): Workspace => updateTab(ws, key, { openAs, pinned: true })
+
+/** Shows a Message's payload as decoded another way; nothing if its tab has since been given another payload. */
+export const showPayload = (ws: Workspace, key: string, payload: PayloadText): Workspace =>
+  updateTab(ws, key, (tab) => {
+    const { file } = tab
+    const shows = file.view === 'message' && file.payload.state === 'read' && file.payload.bytes === payload.bytes
+    return shows ? { ...tab, file: { ...file, payload } } : tab
+  })
+
+/**
+ * Whether a Message read again is the one a tab shows: of several with one ID, the next is read once the first has been
+ * taken, which only its payload tells.
+ */
+export const isSameMessage = (shown: OpenedMessage, read: OpenedMessage) =>
+  !shown.idShared || (shown.payload.state === 'read' && read.payload.state === 'read' ? shown.payload.bytes === read.payload.bytes : shown.payload.state === read.payload.state)
 
 /** The text the editor shows of a file open in it, or of a Message, with its encoding and detected language; undefined for anything else. */
 export const editorTextOf = (file: TabContent): Pick<PayloadText, 'content' | 'encoding' | 'language'> | undefined =>

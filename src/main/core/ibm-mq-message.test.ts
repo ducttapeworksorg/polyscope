@@ -89,6 +89,14 @@ describe('opening an IBM MQ Message', () => {
   })
 
   it.each([
+    ['UTF-8', Buffer.from('Zoë €').toString('latin1'), 'Zoë €'],
+    ['Latin-1', 'Zoë', 'Zoë']
+  ])('reads user properties that aren’t ASCII, sent as %s', async (_, sent, value) => {
+    const { core, id } = await connected([{ id: 'a', payload: 'x', usr: `name;"${sent}";string` }])
+    expect((await core.openMessage(id, orders, 'a')).properties.userProperties).toEqual([{ name: 'name', value, type: 'string' }])
+  })
+
+  it.each([
     ['9.1.3.0', 'v1'],
     ['9.2.0.0', 'v2'],
     ['9.3.0.0', 'v3'],
