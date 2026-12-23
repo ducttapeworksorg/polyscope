@@ -132,7 +132,7 @@ export function useTabs({ onSourcesChanged }: Options) {
       if (listedFollows.current.has(followId)) continue
       listedFollows.current.add(followId)
       followFeed.attach(followId, (update) => {
-        if (update.kind === 'messages') setWorkspace((ws) => addCaughtMessages(ws, followId, update.messages))
+        if (update.kind === 'messages') setWorkspace((ws) => addCaughtMessages(ws, followId, update.messages, update.oldestKept))
         if (update.kind === 'ended') setWorkspace((ws) => endTopicFollow(ws, followId, update.reason === 'connectionLost' ? 'connectionLost' : 'disconnected', Date.now()))
       })
     }
@@ -236,9 +236,13 @@ export function useTabs({ onSourcesChanged }: Options) {
   const openQueue = (source: SourceInfo, node: Pick<QueueNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
     openInTab(source, node, options, () => core.peekQueue(source.id, node.path))
 
-  /** Opens a Topic Subscription, saved or not, Following it. */
-  const openTopic = (source: SourceInfo, node: Pick<TopicNode, 'path' | 'name'>, options?: OpenInTabOptions) =>
-    openInTab(source, node, options, async () => topicListOf(await core.followTopic(source.id, node.path)))
+  /** Opens a Topic Subscription, saved or not, Following it: again, adding to its list, if it's open but its Follow has stopped. */
+  const openTopic = async (source: SourceInfo, node: Pick<TopicNode, 'path' | 'name'>, options?: OpenInTabOptions) => {
+    const key = nodeKey(source.id, node.path)
+    const shown = findTab(workspace, key)
+    await openInTab(source, node, options, async () => topicListOf(await core.followTopic(source.id, node.path)))
+    if (shown && !shown.follow) await toggleTopicFollow(key)
+  }
 
   /** Opens a Message the Topic Subscription a tab lists caught, pinning that tab, as the Messages it lists can't be got again. */
   const openCaughtMessage = async (listKey: string, messageId: string) => {
@@ -538,8 +542,9 @@ export function useTabs({ onSourcesChanged }: Options) {
     followingAgain.current.add(key)
     try {
       const followed = await core.followTopic(source.id, file.path, { topicListId: file.topicListId })
-      // Closed meanwhile: its list was let go of as it was, so what this started isn't shown anywhere.
-      if (!findTab(latestWorkspace.current, key)) return void core.closeTopicList(followed.topicListId).catch(() => undefined)
+      // Closed meanwhile, even if opened again since, with another list: its own was let go of, so what this started isn't shown anywhere.
+      const now = findTab(latestWorkspace.current, key)?.file
+      if (now?.view !== 'topic' || now.topicListId !== file.topicListId) return void core.closeTopicList(followed.topicListId).catch(() => undefined)
       setWorkspace((ws) => followTopicAgain(ws, key, followed))
     } catch (error) {
       setOpenError(describeError(error))

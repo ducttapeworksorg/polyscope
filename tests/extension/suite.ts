@@ -1218,6 +1218,14 @@ const firstRun: [string, () => Promise<void>][] = [
           await open({ kind: 'topic', path: topicPathOf('orders/>'), name: 'orders/>', pinned: true, sourceId: source.id })
           await eventually(() => activeViewerTab('orders/>'))
           await eventually(() => assert.deepEqual(solclient.heldForClients(), ['orders/>']))
+          // Its Follow stopped, opening it again Follows it again.
+          await core.disconnect(source.id)
+          await eventually(() => assert.deepEqual(solclient.heldForClients(), []))
+          await core.connect(source.id)
+          await eventually(async () => {
+            await open({ kind: 'topic', path: topicPathOf('orders/>'), name: 'orders/>', pinned: true, sourceId: source.id })
+            assert.deepEqual(solclient.heldForClients(), ['orders/>'])
+          })
           await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
           await eventually(() => assert.deepEqual(solclient.heldForClients(), []))
 

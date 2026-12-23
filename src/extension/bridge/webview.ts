@@ -19,7 +19,8 @@ export function createWebviewBridge({ post, listen }: Channel): ExtensionBridge 
     largeFileSearchEvent: new Set(),
     saveCopyEvent: new Set(),
     updateStatus: new Set(),
-    ownViewerChanged: new Set()
+    ownViewerChanged: new Set(),
+    openedAgain: new Set()
   }
 
   listen((message) => {
@@ -73,6 +74,7 @@ export function createWebviewBridge({ post, listen }: Channel): ExtensionBridge 
     openFailed: call('openFailed'),
     ownViewer: call('ownViewer'),
     onOwnViewerChanged: on('ownViewerChanged'),
+    onOpenedAgain: on('openedAgain'),
     onUpdateStatus: on('updateStatus'),
     onSettingsChanged: on('settingsChanged'),
     onConnectionEvent: on('connectionEvent'),

@@ -3,7 +3,7 @@ import type { OpenedMessage, PayloadText } from '@shared/core-api'
 import { messageCopyOf } from './message-copy'
 
 const text: PayloadText = { state: 'read', size: 7, content: '{\n  "a": 1\n}', encoding: 'utf-8', language: 'json', bytes: 'eyJhIjoxfQ==', pretty: true }
-const message = (name: string, payload: OpenedMessage['payload'] = text): OpenedMessage => ({ view: 'message', path: `queues/q/${name}`, name, queuePath: 'queues/q', peekedAt: 0, properties: { id: name }, payload })
+const message = (name: string, payload: OpenedMessage['payload'] = text): OpenedMessage => ({ view: 'message', path: `queues/q/${name}`, name, queuePath: 'queues/q', readAt: 0, properties: { id: name }, payload })
 const nameOf = (id: string, payload?: OpenedMessage['payload']) => messageCopyOf(message(id, payload), false)?.name
 
 describe('a copy of a Message', () => {

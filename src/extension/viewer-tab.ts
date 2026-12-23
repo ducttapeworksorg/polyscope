@@ -10,7 +10,7 @@ export const viewerViewType = 'polyscope.viewer'
 
 /** Polyscope's viewer tabs. */
 export interface ViewerTabs {
-  /** Opens a viewer tab for `request`, or shows the one it has if it's a Queue's, a Topic Subscription's or a Queue's Message's. A caught Message opens in a new one each time. */
+  /** Opens a viewer tab for `request`, or shows the one it has if it's a Queue's, a Topic Subscription's, Followed again if it had stopped, or a Queue's Message's. A caught Message opens in a new one each time. */
   open(request: OpenRequest): void
   /** Sources changed: the tabs of Queues, Topic Subscriptions and Messages whose Source is gone, or now points somewhere else, close. */
   sourcesChanged(): Promise<void>
@@ -19,6 +19,8 @@ export interface ViewerTabs {
 /** A Queue's, a Topic Subscription's or a Message's viewer tab. */
 interface MessagingTab {
   panel: WebviewPanel
+  /** Tells its webview it's been opened again. */
+  openedAgain(): void
   sourceId: string
   /** Where its Source pointed when it was opened. */
   target: Promise<string | undefined>
@@ -45,11 +47,14 @@ export function createViewerTabs(options: WebviewOptions): ViewerTabs {
       if (kind === 'file' || kind === 'log' || kind === 'follow') return void openPanel(options, request)
       const key = kind === 'caughtMessage' ? randomUUID() : `${sourceId}/${path}`
       const shown = messagingTabs.get(key)
-      if (shown && !shown.failed) return shown.panel.reveal()
-      const panel = openPanel(options, request, () => {
+      if (shown && !shown.failed) {
+        shown.panel.reveal()
+        return shown.openedAgain()
+      }
+      const { panel, openedAgain } = openPanel(kind === 'caughtMessage' ? readingAhead(options, request.caught!) : options, request, () => {
         tab.failed = true
       })
-      const tab: MessagingTab = { panel, sourceId, target: targets().then((now) => now.get(sourceId)), failed: false }
+      const tab: MessagingTab = { panel, openedAgain, sourceId, target: targets().then((now) => now.get(sourceId)), failed: false }
       messagingTabs.set(key, tab)
       panel.onDidDispose(() => {
         if (messagingTabs.get(key) === tab) messagingTabs.delete(key)
@@ -67,14 +72,26 @@ export function createViewerTabs(options: WebviewOptions): ViewerTabs {
   }
 }
 
+/**
+ * Reads a caught Message at once, for its viewer tab to be given when it asks: by the time its webview has loaded, a busy
+ * topic's list may have dropped it, or been closed.
+ */
+function readingAhead(options: WebviewOptions, { topicListId, messageId }: NonNullable<OpenRequest['caught']>): WebviewOptions {
+  const read = options.core.openCaughtMessage(topicListId, messageId)
+  // Told of when the webview asks.
+  read.catch(() => undefined)
+  return { ...options, core: { ...options.core, openCaughtMessage: () => read } }
+}
+
 /** Opens a viewer tab for `request`, calling `onFailed` if it couldn't open what it's for. */
-function openPanel(options: WebviewOptions, request: OpenRequest, onFailed = () => {}): WebviewPanel {
+function openPanel(options: WebviewOptions, request: OpenRequest, onFailed = () => {}): Pick<MessagingTab, 'panel' | 'openedAgain'> {
   // Named by the viewer once it's open, as its log view switches to a Previous Log and back.
   const panel = window.createWebviewPanel(viewerViewType, request.name, ViewColumn.Active, {
     enableScripts: true,
     localResourceRoots: [options.webviewRoot],
     retainContextWhenHidden: true
   })
+  const openedAgain = new Set<() => void>()
   const shell: HostShell = {
     ...options.shell,
     // A Large File opened in VS Code's editor anyway takes the place of its viewer tab, as it does in the desktop app.
@@ -87,8 +104,12 @@ function openPanel(options: WebviewOptions, request: OpenRequest, onFailed = () 
     },
     async openFailed() {
       onFailed()
+    },
+    onOpenedAgain(listener) {
+      openedAgain.add(listener)
+      return () => void openedAgain.delete(listener)
     }
   }
   servePage(panel.webview, panel.onDidDispose, { ...options, shell }, 'viewer', request)
-  return panel
+  return { panel, openedAgain: () => openedAgain.forEach((tell) => tell()) }
 }

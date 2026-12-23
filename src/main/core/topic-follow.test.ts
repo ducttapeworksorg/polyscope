@@ -69,7 +69,7 @@ describe('Following a Topic Subscription', () => {
   })
 
   it('holds Messages back while paused, no more than the list keeps, and tells of them once resumed', async () => {
-    const { broker, core, id, previews, settled } = await connected({ lastNMessages: 3 })
+    const { broker, core, id, caught, previews, settled } = await connected({ lastNMessages: 3 })
     const { followId } = await core.followTopic(id, orders)
     broker.publish('orders/new', 'one')
     await settled('one')
@@ -80,6 +80,8 @@ describe('Following a Topic Subscription', () => {
     await core.resumeFollow(followId)
     await settled('five')
     expect(previews()).toEqual(['one', 'three', 'four', 'five'])
+    // Numbered as they came, so that a gap shows where some went untold.
+    expect(caught().map(({ number }) => number)).toEqual([1, 3, 4, 5])
   })
 
   it('stops, telling of what it had caught, and gets nothing more', async () => {
@@ -127,7 +129,7 @@ describe('opening a Message a Topic Subscription caught', () => {
     expect(opened).toMatchObject({
       view: 'message',
       name: 'orders/new',
-      peekedAt: caughtAt,
+      readAt: caughtAt,
       properties: { topic: 'orders/new', correlationId: 'c-orders/new' },
       payload: { state: 'read', content: '{"order":1}', language: 'json' }
     })
@@ -148,6 +150,18 @@ describe('opening a Message a Topic Subscription caught', () => {
     await core.resumeFollow(followId)
     await settled('six')
     await expect(core.openCaughtMessage(topicListId, shown[0]!)).rejects.toMatchObject({ code: 'CAUGHT_MESSAGE_DROPPED' })
+  })
+
+  it('keeps no more than 256 MB of payloads, telling which is the oldest it does', async () => {
+    const { broker, core, id, events, caught } = await connected()
+    const { topicListId } = await core.followTopic(id, orders)
+    const large = new Uint8Array(100 * 1024 * 1024)
+    for (let i = 0; i < 3; i++) {
+      broker.publish('orders/new', large)
+      await expect.poll(() => caught().length).toBe(i + 1)
+    }
+    expect(events.map((event) => event.kind === 'messages' && event.oldestKept)).toEqual([1, 1, 2])
+    await expect(core.openCaughtMessage(topicListId, caught()[0]!.id)).rejects.toMatchObject({ code: 'CAUGHT_MESSAGE_DROPPED' })
   })
 
   it('goes on adding to a list whose Follow is over, and forgets it all once it’s closed', async () => {

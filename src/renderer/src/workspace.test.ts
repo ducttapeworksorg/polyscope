@@ -548,7 +548,7 @@ describe('reading further back in a log view', () => {
 
 describe('a Message’s tab', () => {
   const payload: PayloadText = { state: 'read', size: 4, content: 'Zoë', encoding: 'utf-8', language: 'plaintext', bytes: 'Wm/Dqw==' }
-  const message = (name: string): OpenedMessage => ({ view: 'message', path: `queues/q/${name}`, name, queuePath: 'queues/q', peekedAt: 0, properties: { id: name }, payload })
+  const message = (name: string): OpenedMessage => ({ view: 'message', path: `queues/q/${name}`, name, queuePath: 'queues/q', readAt: 0, properties: { id: name }, payload })
   const opened = openTab(emptyWorkspace, { key: 'm', source, file: message('a') })
   const shownIn = (ws: Workspace) => ws.panes[0]!.tabs[0]!
 
@@ -1087,12 +1087,13 @@ describe('Panes', () => {
 
 describe('a Followed Topic Subscription’s list', () => {
   const followed = (followId: string, lastNMessages = 3): FollowedTopic => ({ view: 'topic', path: 'topics/orders', name: 'orders', topicListId: 'list', lastNMessages, startedAt: 0, followId })
-  const caught = (...ids: string[]): CaughtMessageSummary[] => ids.map((id) => ({ id, topic: 'orders', caughtAt: 0, details: { state: 'read', size: 1, preview: id } }))
+  /** Messages named by their numbers: a is 1. */
+  const caught = (...ids: string[]): CaughtMessageSummary[] => ids.map((id) => ({ id, number: id.charCodeAt(0) - 96, topic: 'orders', caughtAt: 0, details: { state: 'read', size: 1, preview: id } }))
   const opened = () => openTab(emptyWorkspace, { key: 't', source, file: topicListOf(followed('f1')) })
   /** Its rows: each Message as its number and ID, each mark as why the Follow stopped. */
   const rowsIn = (ws: Workspace) => {
     const { file } = ws.panes[0]!.tabs[0]!
-    return file.view === 'topic' ? file.rows.map((row) => (row.kind === 'mark' ? `(${row.reason})` : `${row.number} ${row.message.id}`)) : null
+    return file.view === 'topic' ? file.rows.map((row) => (row.kind === 'mark' ? `(${row.reason})` : `${row.message.number} ${row.message.id}`)) : null
   }
 
   it('adds Messages last, dropping the oldest beyond as many as it keeps, whose numbers stay', () => {
@@ -1102,6 +1103,11 @@ describe('a Followed Topic Subscription’s list', () => {
     expect(rowsIn(five)).toEqual(['3 c', '4 d', '5 e'])
     expect(five.panes[0]!.tabs[0]!.file).toMatchObject({ droppedRows: 2 })
     expect(addCaughtMessages(five, 'other', caught('x'))).toBe(five)
+  })
+
+  it('drops those the core no longer keeps, however few it shows', () => {
+    const two = addCaughtMessages(opened(), 'f1', caught('a', 'b'))
+    expect(rowsIn(addCaughtMessages(two, 'f1', caught('d'), 2))).toEqual(['2 b', '4 d'])
   })
 
   it('marks where its Follow stopped, keeping its Messages, and goes on after the mark when Followed again', () => {

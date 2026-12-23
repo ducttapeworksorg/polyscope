@@ -9,3 +9,5 @@ An Extension Copy keeps its own Sources and settings rather than sharing an Inst
 ## Since Message Sources (ADR 0011)
 
 Turning `polyscope.ownViewer` off no longer routes quite everything to VS Code's editor. A Queue's list of Messages has no counterpart there, so it always opens in a viewer tab. A Message opens in VS Code's editor as its payload, with its properties in the hover, unless its payload is empty or can't be read: there's then nothing to hover over, so it opens in a viewer tab too.
+
+A Followed Topic Subscription opens in a viewer tab as well, though Follow is otherwise hidden with `polyscope.ownViewer` off: Following is the only way to see a topic's Messages, as it keeps no history. So does each Message it caught, whatever its payload: only the list's Follow holds it, so a document VS Code reopened later would have nothing to read.

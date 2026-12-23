@@ -7,7 +7,7 @@ import { LogEntries, type LevelCounts } from '../log-entries'
 import { followLines, shownContent } from '../log-lines'
 import { describeUnreadable } from '../message-properties'
 import { editorFontFamily, monaco } from '../monaco'
-import { editorTextOf, hiddenLevelsOf, joinLines, largeFileIdsIn, type OpenTab } from '../workspace'
+import { editorTextOf, hiddenLevelsOf, isMessageList, joinLines, largeFileIdsIn, type OpenTab } from '../workspace'
 import { LargeFileViewer, type LargeFilePlace } from './LargeFileViewer'
 
 interface Props {
@@ -48,7 +48,7 @@ export type ShownLines = (key: string) => string[] | null
  * that couldn't be read, a Large File, a Queue's or Topic Subscription's Messages, a Message whose payload can't be read.
  */
 function editorContent({ file, language, utc, loadedEarlier }: OpenTab) {
-  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || file.view === 'messages' || file.view === 'topic') return null
+  if (file.view === 'binary' || file.view === 'logTooLarge' || file.view === 'logFailed' || file.view === 'large' || isMessageList(file)) return null
   if (file.view === 'message') {
     if (file.payload.state === 'hex') return { text: file.payload.content, language: 'plaintext' }
     const payload = editorTextOf(file)
@@ -334,7 +334,7 @@ export function Viewer({ tabs, activeTab, onShowHex, onShowWholeLog, largeFileTh
   const tooLarge = activeTab?.file.view === 'logTooLarge'
   const failed = activeTab?.file.view === 'logFailed' ? activeTab.file : null
   const large = activeTab?.file.view === 'large' ? activeTab.file : null
-  const messages = activeTab?.file.view === 'messages' || activeTab?.file.view === 'topic'
+  const messages = !!activeTab && isMessageList(activeTab.file)
   const unreadable = activeTab?.file.view === 'message' && activeTab.file.payload.state === 'unreadable' ? activeTab.file.payload : null
   return (
     <>

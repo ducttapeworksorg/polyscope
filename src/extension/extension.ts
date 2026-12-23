@@ -115,6 +115,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     open,
     // Only a viewer tab has a title of its own to change; see createViewerTabs.
     retitle: async () => {},
+    onOpenedAgain: () => () => {},
     openFailed: async () => {},
     sourcesChanged() {
       tabDecorations.refresh()

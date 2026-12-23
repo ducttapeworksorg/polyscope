@@ -6,7 +6,7 @@ import { t } from '../i18n'
 import { formatCount, formatDateTime, formatSize } from '../i18n/format'
 import { allLanguages, languageName } from '../monaco'
 import { uiFor } from '../source-types'
-import { editorTextOf, isLog, type OpenTab } from '../workspace'
+import { editorTextOf, isCaught, isLog, isMessageList, type OpenTab } from '../workspace'
 import { QuickPick, type PickOption } from './QuickPick'
 
 interface Props {
@@ -61,7 +61,7 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
   const { source, file, openAs } = activeTab
   const { Icon, fullPath } = uiFor(source.type)
   // The ID its application gave a caught Message, which has no other, isn't in its path.
-  const caughtId = file.view === 'message' && file.queuePath === undefined ? file.properties.applicationMessageId : undefined
+  const caughtId = file.view === 'message' && isCaught(file) ? file.properties.applicationMessageId : undefined
   const where = [fullPath(source, file.path), caughtId].filter(Boolean).join(' ')
   const messageCount = file.view === 'messages' ? file.messages.length : file.view === 'topic' ? file.rows.filter(({ kind }) => kind === 'message').length : undefined
   const text = editorTextOf(file)
@@ -104,7 +104,7 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
           <span className="statusbar__item statusbar__item--end">{file.view === 'log' && (logLineCount === undefined ? lineCount(file.content) : lineCountLabel(logLineCount))}</span>
           <span className="statusbar__item">{languageName('log')}</span>
         </>
-      ) : file.view === 'messages' || file.view === 'topic' ? (
+      ) : isMessageList(file) ? (
         <span className="statusbar__item statusbar__item--end">
           {messageCount === 1 ? t('status.oneMessage') : t('status.messages', { count: formatCount(messageCount ?? 0) })}
         </span>
@@ -222,7 +222,7 @@ function statusEncoding({ file }: OpenTab) {
   const text = editorTextOf(file)
   if (text) return encodingLabel(text.encoding)
   if (file.view === 'message' && file.payload.state === 'hex') return hexLabel(file.payload.shownLength, file.payload.size)
-  if (isLog(file) || file.view === 'messages' || file.view === 'topic' || file.view === 'message' || file.view === 'editor') return ''
+  if (isLog(file) || isMessageList(file) || file.view === 'message' || file.view === 'editor') return ''
   if (file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
   return hexLabel(file.shownLength, file.contentLength)

@@ -23,6 +23,8 @@ export interface HostShell {
   retitle(title: string): Promise<void>
   /** The webview's tab couldn't open what it's for; nothing happens for a view that has no tab. */
   openFailed(): Promise<void>
+  /** Tells `listener` when what a viewer tab shows is opened again; returns what unsubscribes it. */
+  onOpenedAgain(listener: () => void): () => void
   /** A Source or an Environment was added, edited or deleted, changing what labels and tints its tabs. */
   sourcesChanged(): void
   /** Whether `polyscope.ownViewer` is on. */
@@ -59,7 +61,7 @@ const isCall = (value: unknown): value is CallMessage =>
 
 /**
  * Serves one webview's bridge: answers its calls with the core and the host's shell, and forwards every core
- * event, and `polyscope.ownViewer` changing, to it until disposed. Like the desktop app's IPC, a core call's errors
+ * event it has a use for, and `polyscope.ownViewer` changing, to it until disposed. Like the desktop app's IPC, a core call's errors
  * come back as values with their code.
  */
 export function serveBridge({ core, log, shell, post }: Options) {
@@ -130,11 +132,13 @@ export function serveBridge({ core, log, shell, post }: Options) {
   const unsubscribes = [
     core.onSettingsChanged(send('settingsChanged')),
     core.onConnectionEvent(send('connectionEvent')),
-    core.onFollowEvent(send('followEvent')),
+    // Of caught Messages, only its own lists': a busy topic's would pile up in every other webview.
+    core.onFollowEvent((event) => (event.kind !== 'messages' || follows.has(event.followId)) && send('followEvent')(event)),
     core.onLargeFileEvent(send('largeFileEvent')),
     core.onLargeFileSearchEvent(send('largeFileSearchEvent')),
     core.onSaveCopyEvent(send('saveCopyEvent')),
-    shell.onOwnViewerChanged(send('ownViewerChanged'))
+    shell.onOwnViewerChanged(send('ownViewerChanged')),
+    shell.onOpenedAgain(() => send('openedAgain')(null))
   ]
 
   return {

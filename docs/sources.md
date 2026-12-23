@@ -478,7 +478,7 @@ Click a Topic Subscription under **Topics** to **Follow** it: the Messages publi
 A Topic Subscription is a topic, like `orders/new`, or a pattern with Solace's wildcards: `*` stands for the rest of one level, as in `payments/*/failed`, and `>`, at the end, for one or more levels, as in `orders/>`.
 
 - **A topic keeps no history.** Only Messages published while you Follow it are shown: none from before, nor from while it's stopped.
-- **The list keeps the latest 1,000 Messages**, dropping the oldest. Change that with **Followed Messages kept** in Settings. Should their payloads come to more than 256 MB, the oldest stay listed but can't be opened.
+- **The list keeps the latest 1,000 Messages**, dropping the oldest. Change that with **Followed Messages kept** in Settings. It keeps fewer if their payloads come to more than 256 MB.
 - **Pause** holds new Messages back while you read, up to as many as the list keeps, and **Resume** shows them. Turn **Follow** off to stop; a mark shows where it stopped, and the Messages caught stay. Turned on again, it adds to the same list.
 - **Opening a Message** shows its properties and payload in a new tab, every time. The broker can't find it again, so it has no **Refresh**, and one the list has dropped can't be opened. Closing the list's tab lets go of its Messages, but for those open in tabs.
 - **Disconnecting the Source**, or its connection dropping, stops its Follows and leaves their tabs open. After a drop, turn **Follow** on again to reconnect.
