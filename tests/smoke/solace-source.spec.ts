@@ -71,7 +71,7 @@ test('a Solace Source is named after its Message VPN, tests, and lists its Queue
 
   await orders.click()
   const alert = window.getByRole('alert').filter({ hasText: 'Opening a Solace Queue' })
-  await expect(alert).toContainText('npm i solclientjs')
+  await expect(alert).toContainText('npm i solclientjs@10')
   await expect(alert).toContainText('in Settings, under Messages')
   await expect(window.getByRole('tab')).toHaveCount(0)
   await orders.click({ button: 'right' })

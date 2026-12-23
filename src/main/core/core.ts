@@ -555,8 +555,8 @@ function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
   const queueNames = named ? [...new Set((input.queueNames ?? []).map((name) => name.trim()).filter(Boolean))] : []
   if (named && !queueNames.length) throw new CoreError('QUEUE_NAMES_REQUIRED', 'A Solace Source with no SEMP login needs the names of its Queues')
   const signIn = named ? { auth: 'password' as const, user: '', certFile: '', keyFile: '', ...brokerNetworkOf(input) } : brokerSignInOf(input)
-  // Left blank, it only lists its Queues; half filled in, it's missing something.
-  const peeks = named || [input.messaging?.host, input.messaging?.user, input.messaging?.certFile].some((typed) => !isBlank(typed))
+  // With its address left blank, or cleared, it only lists its Queues.
+  const peeks = named || !isBlank(input.messaging?.host)
   if (named && !input.messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'A Solace Source with no SEMP login needs a client username')
   const messaging = input.messaging && peeks && { host: messagingHostOf(input.messaging.host ?? ''), ...brokerUserOf(input.messaging, 'A Solace Source Peeking') }
   return { type: 'solace', host, messageVpn, queueList, queueNames, ...signIn, ...(messaging && { messaging }) }

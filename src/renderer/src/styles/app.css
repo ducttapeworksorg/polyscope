@@ -534,7 +534,6 @@ body.is-resizing-rows {
   font-size: var(--text-sm);
 }
 
-/* Numbers are data too, and line up better in the mono face. */
 .field__input--lines {
   height: auto;
   padding-block: 5px;
@@ -562,6 +561,7 @@ body.is-resizing-rows {
   margin: 0;
 }
 
+/* Numbers are data too, and line up better in the mono face. */
 .field__input--number {
   width: 14ch;
   font-family: var(--font-mono);

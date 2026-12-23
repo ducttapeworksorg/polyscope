@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
@@ -7,7 +7,7 @@ import type { MessageSource } from './message-source'
 import { describeMessageSourceContract } from './message-source-contract'
 import { startTestSemp, type TestSemp } from './semp-test-server'
 import { createSolaceMessageSource, type SempTarget, type SolaceTarget } from './solace-message-source'
-import { realSolclient, solaceClientsOf, solaceStateOf, takeAndGiveBack, testMessagingTarget, testSempTarget } from './solace-test-broker'
+import { realSolclient, serveSolaceTls, solaceClientsOf, solaceStateOf, takeAndGiveBack, testMessagingTarget, testSempTarget, testSolaceBroker } from './solace-test-broker'
 import { loadSolclient } from './solclient'
 import { installTestSolclient, testClientUser, type TestSolaceMessage } from './solclient-test-package'
 import { startMutualTlsFront, startTlsFront } from './test-network'
@@ -151,7 +151,29 @@ describe.skipIf(!testSempTarget)('Solace against the test broker', { timeout: 30
     await expect(subject({ queues: named, messaging: async () => ({ ...testMessagingTarget!, ...changes }) }).checkAccess()).rejects.toMatchObject({ code })
   })
 
-  it('Peeks over TLS once the server’s CA is trusted', async () => {
+  it('says a client username that may not receive guaranteed Messages needs to', async () => {
+    const source = subject({ queues: named, messaging: async () => ({ ...testMessagingTarget!, signIn: { user: 'direct', password: testSolaceBroker!.password } }) })
+    await source.checkAccess()
+    await expect(source.peek(queuePathOf('orders.in'), { count: 1 })).rejects.toMatchObject({ code: 'SOLACE_GUARANTEED_REQUIRED' })
+  })
+
+  it('Peeks over TLS once the broker’s CA is trusted, with a password or a client certificate', async () => {
+    const { ca, cert, key } = await serveSolaceTls()
+    const dir = await mkdtemp(join(tmpdir(), 'polyscope-solace-tls-'))
+    onTestFinished(() => rm(dir, { recursive: true }))
+    const [certFile, keyFile] = [join(dir, 'cert.pem'), join(dir, 'key.pem')]
+    await Promise.all([writeFile(certFile, cert), writeFile(keyFile, key)])
+    const over = (changes: object) => subject({ queues: named, messaging: async () => ({ ...testMessagingTarget!, host: testSolaceBroker!.messagingTls, ...changes }) })
+    const payloads = async (changes: object) => (await over(changes).peek(queuePathOf('orders.in'), { count: 5 })).messages.map(({ details }) => details)
+    const all = ['one', 'two', 'three'].map((preview) => expect.objectContaining({ preview }))
+
+    await expect(over({}).checkAccess()).rejects.toMatchObject({ code: 'CERTIFICATE_UNTRUSTED' })
+    expect(await payloads({ caBundle: ca })).toEqual(all)
+    expect(await payloads({ verifyTls: false })).toEqual(all)
+    expect(await payloads({ caBundle: ca, signIn: { certFile, keyFile, pkcs12: false } })).toEqual(all)
+  })
+
+  it('says when a broker over TLS wants a client certificate, or its CA isn’t trusted', async () => {
     const front = await startMutualTlsFront(Number(new URL(testMessagingTarget!.host).port))
     onTestFinished(front.close)
     const host = `tcps://127.0.0.1:${front.port}`

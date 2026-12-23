@@ -438,7 +438,7 @@ Under Remote-SSH, WSL and Dev Containers, the VS Code extension runs on the remo
 - **To list Queues, the broker's SEMP address.** It's the address PubSub+ Manager opens at. A software broker serves it on port 1943 (`https`) or 8080 (`http`) unless that's been changed; for PubSub+ Cloud, it's with the service's management connection details.
 - **And a management user with read-only access to the Message VPN.** That's a login for PubSub+ Manager and SEMP, with the VPN access level `read-only`; it needs no global access. A **client username**, which applications connect with, isn't one: SEMP refuses it as a wrong password.
 - **To open Messages, the broker's messaging address.** It's where applications connect: on port 55443 over TLS (`tcps`) or 55555 without (`tcp`), unless that's been changed.
-- **And a client username with `read-only` permission on the Queues.** That lets it browse them, and not take a Message, which is all Polyscope needs.
+- **And a client username with `read-only` permission on the Queues.** That lets it Peek them, and not take a Message, which is all Polyscope needs. Its client profile has to let it receive guaranteed messages, as it does unless that's been changed.
 
 ### Settings
 
@@ -476,8 +476,8 @@ What Solace makes different:
 - **A Message's ID** is the one the broker gave it (its replication group message ID), which no other has. The one an application gave it, if any, shows as **Application message ID**.
 - **The time** is when its publisher says it was sent. Solace's client isn't told when the broker got it, so Messages from publishers that don't say show none.
 - **Redelivered** is a number only on a queue set to count deliveries. On others, a Message that has come back shows none.
-- **A Queue is always read from its start**, as Solace has no way to browse from a place in it. Loading more, or opening a Message, far down a long Queue takes as long as reading it to there.
-- **Partitioned queues** can't be browsed.
+- **A Queue is always read from its start**, as Solace has no way to Peek from a place in it. Loading more, or opening a Message, far down a long Queue takes as long as reading it to there.
+- **Partitioned queues** can't be Peeked.
 - **Map and stream Messages** show the bytes they're sent as, in hex.
 
 ## Environments

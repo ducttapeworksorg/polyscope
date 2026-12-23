@@ -1664,6 +1664,7 @@ export type CoreErrorCode =
   /** A Solace client username that may not browse a Queue. */
   | 'SOLACE_PEEK_NOT_PERMITTED'
   /** A partitioned Solace queue, which can't be browsed. */
+  | 'SOLACE_GUARANTEED_REQUIRED'
   | 'SOLACE_QUEUE_PARTITIONED'
   /** A Queue whose Messages can't be Peeked for what it is, like MQ's remote and model queues. */
   | 'QUEUE_NOT_PEEKABLE'

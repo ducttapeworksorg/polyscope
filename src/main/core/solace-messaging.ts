@@ -74,9 +74,12 @@ function signInError(client: Solclient, event: SolaceEvent, { host, messageVpn, 
   return new CoreError('UNREACHABLE', `${host}: ${message}`)
 }
 
-/** A failure to browse a queue, as a CoreError. */
+/** A failure to browse a queue, told by an event or thrown, as a CoreError. */
 function browseError(client: Solclient, event: SolaceEvent, queue: string): CoreError {
+  if (event instanceof CoreError) return event
   const message = describe(event)
+  // Thrown before the broker is asked, with a subcode that says only that it can't be done.
+  if (/not supported by the broker for this client/i.test(message)) return new CoreError('SOLACE_GUARANTEED_REQUIRED', `${queue}: ${message}`)
   switch (nameOf(client, event)) {
     case 'UNKNOWN_QUEUE_NAME':
     case 'QUEUE_NOT_FOUND':
@@ -179,8 +182,6 @@ async function withTrustStore<T>(caBundle: string | undefined, run: (path: strin
   }
 }
 
-export type SolaceMessaging = ReturnType<typeof createSolaceMessaging>
-
 /** Signs in as `read` says when first needed, and again after the connection drops, with the client `load` gives then. */
 export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>, load: () => Promise<Solclient>) {
   interface Live {
@@ -235,14 +236,17 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
           for (const tell of ended) tell(error)
           session.dispose()
         }
-        const answered = (timedOut: boolean) => (event: SolaceEvent) => answers.get(String(event.correlationKey))?.(timedOut)
+        const answered = (event: SolaceEvent) => answers.get(String(event.correlationKey))?.(false)
         session.on(events.UP_NOTICE, () => resolve({ host, client, session, ended, answers }))
         session.on(events.CONNECT_FAILED_ERROR, end)
         session.on(events.DOWN_ERROR, end)
         session.on(events.DISCONNECTED, end)
-        session.on(events.PROPERTY_UPDATE_OK, answered(false))
-        // Refused is an answer too; only one that never came isn't.
-        session.on(events.PROPERTY_UPDATE_ERROR, (event) => answered(nameOf(client, event) === 'TIMEOUT')(event))
+        session.on(events.PROPERTY_UPDATE_OK, answered)
+        // Refused is an answer too. One that never came isn't, and doesn't say which it was, so they're all asked again.
+        session.on(events.PROPERTY_UPDATE_ERROR, (event) => {
+          if (nameOf(client, event) !== 'TIMEOUT') return answered(event)
+          for (const tell of [...answers.values()]) tell(true)
+        })
         session.connect()
       } catch (error) {
         fail(error as SolaceEvent)
@@ -297,11 +301,6 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
             else resolve()
           }
           ended.add((onEnded = finish))
-          browser = session.createQueueBrowser({
-            queueDescriptor: { name: queue, type: client.QueueType.QUEUE, durable: true },
-            connectAttempts: 1,
-            windowSize: Math.min(Math.max(ahead, 1), maxWindow)
-          })
           /**
            * The client never says that there are no more. A large Message still coming looks the same as none, so once it
            * goes quiet, the broker is asked something it answers down the same connection, after whatever it was sending:
@@ -329,22 +328,30 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
             }, quiet)
           }
           const fail = (event: SolaceEvent) => finish(browseError(client, event, queue))
-          browser.on(events.UP, wait)
-          browser.on(events.CONNECT_FAILED_ERROR, fail)
-          browser.on(events.DOWN_ERROR, fail)
-          browser.on(events.GM_DISABLED, fail)
-          browser.on(events.MESSAGE, (message: SolaceMessage) => {
-            if (over) return
-            answers.delete(key)
-            sinceAnswer = false
-            try {
-              if (visit(readOf(client, message))) return finish()
-            } catch (error) {
-              return finish(error as Error)
-            }
-            wait()
-          })
-          browser.connect()
+          try {
+            browser = session.createQueueBrowser({
+              queueDescriptor: { name: queue, type: client.QueueType.QUEUE, durable: true },
+              connectAttempts: 1,
+              windowSize: Math.min(Math.max(ahead, 1), maxWindow)
+            })
+            browser.on(events.UP, wait)
+            browser.on(events.CONNECT_FAILED_ERROR, fail)
+            browser.on(events.DOWN_ERROR, fail)
+            browser.on(events.MESSAGE, (message: SolaceMessage) => {
+              if (over) return
+              answers.delete(key)
+              sinceAnswer = false
+              try {
+                if (visit(readOf(client, message))) return finish()
+              } catch (error) {
+                return fail(error as SolaceEvent)
+              }
+              wait()
+            })
+            browser.connect()
+          } catch (error) {
+            fail(error as SolaceEvent)
+          }
         })
       } finally {
         clearTimeout(timer)

@@ -68,7 +68,7 @@ export interface Solclient {
   SolclientFactoryProfiles: { version10: unknown }
   LogLevel: { FATAL: unknown }
   SessionEventCode: Record<'UP_NOTICE' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'DISCONNECTED' | 'PROPERTY_UPDATE_OK' | 'PROPERTY_UPDATE_ERROR', number>
-  QueueBrowserEventName: Record<'UP' | 'DOWN' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'GM_DISABLED' | 'MESSAGE', string>
+  QueueBrowserEventName: Record<'UP' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'MESSAGE', string>
   MutableSessionProperty: { CLIENT_DESCRIPTION: number }
   AuthenticationScheme: { BASIC: string; CLIENT_CERTIFICATE: string }
   QueueType: { QUEUE: string }
@@ -117,7 +117,7 @@ function isSolclient(module: unknown, version: string): module is Solclient {
 }
 
 // Those readied: the client is set up once in a process, whichever Sources use it.
-const readied = new WeakSet<object>()
+const readied = new WeakSet<Solclient>()
 
 /**
  * Loads the `solclientjs` in `folder`, the package's own folder or the one `npm i solclientjs` was run in, once it's
@@ -132,14 +132,14 @@ export async function loadSolclient(folder: string): Promise<Solclient> {
   } catch (error) {
     throw new CoreError('SOLACE_CLIENT_WRONG', `${dir} couldn’t be loaded: ${messageOf(error)}`)
   }
+  // Updated in place since, its package.json tells of a copy that only a restart would load.
+  if (readied.has(module as Solclient)) return module as Solclient
   if (!isSolclient(module, version)) throw new CoreError('SOLACE_CLIENT_WRONG', `${dir} doesn’t behave as solclientjs ${version} for Node`)
-  if (!readied.has(module)) {
-    const properties = new module.SolclientFactoryProperties()
-    properties.profile = module.SolclientFactoryProfiles.version10
-    // Its warnings and errors go to the console with the bytes it was reading, which may be a Message's; what fails, its events tell too.
-    properties.logLevel = module.LogLevel.FATAL
-    module.SolclientFactory.init(properties)
-    readied.add(module)
-  }
+  const properties = new module.SolclientFactoryProperties()
+  properties.profile = module.SolclientFactoryProfiles.version10
+  // Its warnings and errors go to the console with the bytes it was reading, which may be a Message's; what fails, its events tell too.
+  properties.logLevel = module.LogLevel.FATAL
+  module.SolclientFactory.init(properties)
+  readied.add(module)
   return module
 }

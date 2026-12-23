@@ -116,6 +116,9 @@ async function createCertificates() {
 // Made once per test run: generating keys is quick, but not free.
 let certificates: ReturnType<typeof createCertificates> | undefined
 
+/** The CA, server and client certificates the tests share, made once. */
+export const testCertificates = () => (certificates ??= createCertificates())
+
 /** Joins two sockets both ways; either failing or closing closes the other. */
 function splice(a: Socket, b: Socket) {
   a.pipe(b).pipe(a)
@@ -148,7 +151,7 @@ async function listen(server: Server | HttpServer) {
  * front is closed. An https `endpoint` (Azurite's, say) is reached over TLS in turn, trusting what Node trusts.
  */
 export async function startTlsFront(endpoint: string) {
-  const { ca, issuingCa, cert, key } = await (certificates ??= createCertificates())
+  const { ca, issuingCa, cert, key } = await testCertificates()
   const dir = await mkdtemp(join(tmpdir(), 'polyscope-ca-'))
   const caPath = join(dir, 'ca.pem')
   const issuingCaPath = join(dir, 'issuing-ca.pem')
@@ -179,7 +182,7 @@ export async function startTlsFront(endpoint: string) {
  * (`cert`, `key`).
  */
 export async function startMutualTlsFront(upstream: string | number) {
-  const { ca, issuingCa, cert, key, clientCert, clientKey } = await (certificates ??= createCertificates())
+  const { ca, issuingCa, cert, key, clientCert, clientKey } = await testCertificates()
   const server = createTlsServer({ cert: [cert, issuingCa].join('\n'), key, ca: [ca], requestCert: true, rejectUnauthorized: true }, (socket) =>
     splice(socket, typeof upstream === 'number' ? connect(upstream, '127.0.0.1') : connect(upstream))
   )

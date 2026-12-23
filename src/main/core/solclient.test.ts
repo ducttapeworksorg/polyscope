@@ -53,6 +53,14 @@ describe('pointing Settings at solclientjs', () => {
     expect(await core.getSettings()).toMatchObject({ solclientjsPath: folder })
   })
 
+  it('goes on using the copy it has loaded once that’s updated in place, until a restart', async () => {
+    const { folder, dir: own } = await installTestSolclient(join(dir, 'solace'), { queues: [] })
+    const core = createCore()
+    await core.updateSettings({ solclientjsPath: folder })
+    await writeFile(join(own, 'package.json'), JSON.stringify({ name: 'solclientjs', version: '10.19.0', main: './index.js' }))
+    await expect(core.updateSettings({ solclientjsPath: own })).resolves.toMatchObject({ solclientjsPath: own })
+  })
+
   it('refuses a version it doesn’t support without running any of its code', async () => {
     const ran = join(dir, 'ran')
     const old = await packageIn(join(dir, 'old'), { name: 'solclientjs', version: '9.0.0' }, `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '')`)

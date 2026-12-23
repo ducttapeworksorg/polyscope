@@ -441,6 +441,17 @@ describe('a Solace Source with a SEMP login that Peeks', () => {
     await expect(core.peekQueue(id, ordersIn)).rejects.toMatchObject({ code: 'SOLACE_MESSAGING_REQUIRED' })
   })
 
+  it('only lists its Queues once its messaging address is cleared, forgetting the client password', async () => {
+    await sempWith()
+    const { core, secrets, connected } = await withClient()
+    const id = await connected(settings({ messaging }))
+    await core.editSource(id, settings({ password: '', messaging: { ...messaging, host: '', password: '' } }))
+    expect(await core.listSources()).toMatchObject([expect.not.objectContaining({ messaging: expect.anything() })])
+    expect(await secrets.get(id, 'messagingPassword')).toBeUndefined()
+    await core.connect(id)
+    await expect(core.peekQueue(id, ordersIn)).rejects.toMatchObject({ code: 'SOLACE_MESSAGING_REQUIRED' })
+  })
+
   it('goes on listing when it can’t Peek, which testing it says', async () => {
     await sempWith()
     const { core, connected } = await withClient()
@@ -530,6 +541,19 @@ describe('Peeking a Solace Queue', () => {
     const { core, connected } = await withClient({ queues: [{ name: 'orders.in', messages: numbered(3) }], slowness: 700 })
     const id = await connected(named())
     expect((await core.peekQueue(id, ordersIn)).messages).toHaveLength(3)
+  })
+
+  it('asks again when the broker is too slow to say there are no more Messages', async () => {
+    const { core, solclient, connected } = await withClient({ timeouts: 2 })
+    const id = await connected(named())
+    expect((await core.peekQueue(id, ordersIn)).messages).toHaveLength(3)
+    expect(solclient.taken()).toEqual([])
+  })
+
+  it('says a client username that may not receive guaranteed Messages needs to', async () => {
+    const { core, connected } = await withClient({ directOnly: true })
+    const id = await connected(named())
+    await expect(core.peekQueue(id, ordersIn)).rejects.toMatchObject({ code: 'SOLACE_GUARANTEED_REQUIRED' })
   })
 
   it('opens a Message with what its publisher and broker said of it', async () => {
