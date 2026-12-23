@@ -57,6 +57,8 @@ export const core: CoreApi & CoreEvents = {
   rememberLastNLines: call('rememberLastNLines'),
   peekQueue: call('peekQueue'),
   peekDetails: call('peekDetails'),
+  openMessage: call('openMessage'),
+  decodePayload: call('decodePayload'),
   rememberFirstNMessages: call('rememberFirstNMessages'),
   listAwsProfiles: call('listAwsProfiles'),
   awsProfileRegion: call('awsProfileRegion'),

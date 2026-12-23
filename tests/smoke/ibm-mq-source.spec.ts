@@ -19,6 +19,13 @@ test.beforeEach(async () => {
       { name: 'ORDERS.IN', depth: 1234 },
       { name: 'ORDERS.ALIAS', type: 'alias', target: 'ORDERS.IN' },
       { name: 'ORDERS.DEAD', messages: [{ payload: 'x', format: 'MQDEAD' }] },
+      {
+        name: 'ORDERS.MIXED',
+        messages: [
+          { id: 'order-1', payload: '{"name": "Zoë"}', correlationId: 'corr-1', replyTo: 'REPLIES@QM1', priority: 7, persistent: true, usr: 'tenant;"eu-shop";string' },
+          { id: 'order-2', payload: '<order id="2"/>' }
+        ]
+      },
       { name: 'PAYMENTS.EMPTY' },
       { name: 'PAYMENTS.IN', messages: Array.from({ length: 230 }, (_, i) => payment(i + 1)) },
       { name: 'PAYMENTS.OFF', inhibitGet: true }
@@ -107,7 +114,7 @@ test('opening a Queue Peeks it: its first Messages, more of them, and those ther
   const window = await app.firstWindow()
   await openQueue(window, 'PAYMENTS.IN')
 
-  const list = window.getByRole('table', { name: 'Messages on PAYMENTS.IN' })
+  const list = window.getByRole('grid', { name: 'Messages on PAYMENTS.IN' })
   const rows = list.getByRole('row')
   const count = window.locator('.statusbar')
   await expect(count).toContainText('100 Messages')
@@ -157,7 +164,7 @@ test('a Queue says when it’s empty, its Messages can’t be read, or it can’
   await expect(window.getByRole('tabpanel')).toContainText('This Queue is empty.')
 
   await openQueue(window, 'ORDERS.DEAD')
-  const message = window.getByRole('table', { name: 'Messages on ORDERS.DEAD' }).getByRole('row').nth(1)
+  const message = window.getByRole('grid', { name: 'Messages on ORDERS.DEAD' }).getByRole('row').nth(1)
   await expect(message).toContainText('MQDEAD')
   await expect(message).toContainText('Payload can’t be read')
 
@@ -169,7 +176,7 @@ test('sizes and payloads that couldn’t be read are read once its Source is Con
   mqweb.queues.find(({ name }) => name === 'PAYMENTS.IN')!.messages = Array.from({ length: 300 }, (_, i) => payment(i + 1))
   const window = await app.firstWindow()
   await openQueue(window, 'PAYMENTS.IN')
-  const rows = window.getByRole('table', { name: 'Messages on PAYMENTS.IN' }).getByRole('row')
+  const rows = window.getByRole('grid', { name: 'Messages on PAYMENTS.IN' }).getByRole('row')
   await expect(rows.nth(1)).toContainText('{"payment": 1}')
 
   mqweb.failingMessaging = { status: 500, msgId: 'MQWB0009E', message: 'Could not query the queue manager.' }
@@ -183,4 +190,76 @@ test('sizes and payloads that couldn’t be read are read once its Source is Con
   await source.getByRole('button', { name: 'Disconnect' }).click()
   await window.getByRole('button', { name: 'Reconnect' }).click()
   await expect(rows.last()).toContainText('{"payment": 100}')
+})
+
+/** The Pane's Refresh button, as the Source's row has one too. */
+const refreshButton = (window: Page) => window.locator('.log-toolbar').getByRole('button', { name: 'Refresh', exact: true })
+
+test('opening a row shows its Message in a tab: its properties, and its payload highlighted, in any encoding', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'ORDERS.MIXED')
+  const rows = window.getByRole('grid', { name: 'Messages on ORDERS.MIXED' }).getByRole('row')
+  await rows.nth(1).click()
+
+  // The list stays open beside it.
+  await expect(window.getByRole('tab')).toHaveCount(2)
+  await expect(window.getByRole('tab', { name: 'order-1' })).toHaveAttribute('aria-selected', 'true')
+  const properties = window.getByRole('group', { name: 'Properties' })
+  for (const text of ['order-1', 'corr-1', 'REPLIES@QM1', 'Never', 'tenant', 'eu-shop']) await expect(properties).toContainText(text)
+  const editor = window.getByTestId('editor')
+  await expect(editor).toContainText('"Zoë"')
+  const statusBar = window.locator('.statusbar')
+  for (const text of ['QM1', 'ORDERS.MIXED', 'order-1', '16 B', 'JSON', 'UTF-8']) await expect(statusBar).toContainText(text)
+
+  // From what was Peeked, though it has been taken since.
+  mqweb.queues.find(({ name }) => name === 'ORDERS.MIXED')!.messages!.shift()
+  await window.getByRole('button', { name: /^Encoding/ }).click()
+  await window.getByRole('option', { name: /ISO 8859-1|Latin/ }).click()
+  await expect(editor).toContainText('ZoÃ«')
+  await expect(window.getByText('no longer on the Queue')).toHaveCount(0)
+
+  await refreshButton(window).click()
+  await expect(window.getByRole('status').filter({ hasText: 'no longer on the Queue' })).toBeVisible()
+  await expect(editor).toContainText('ZoÃ«')
+})
+
+test('a Message is open in one tab, whichever Pane it’s in, and its list keeps its place', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'PAYMENTS.IN')
+  const list = window.locator('.message-list')
+  await list.evaluate((element) => element.scrollTo(0, 1300))
+  const row = window.getByRole('row').filter({ hasText: '{"payment": 55}' })
+  await row.dblclick()
+  const message = window.getByRole('tab', { name: '…0000000000000037' })
+  await expect(message).toHaveAttribute('aria-selected', 'true')
+  await window.keyboard.press('ControlOrMeta+Backslash')
+  await expect(window.locator('.pane')).toHaveCount(2)
+
+  await expect(row).toBeVisible()
+  await row.click()
+  await expect(message).toHaveCount(1)
+  await expect(window.locator('.pane').nth(1)).toHaveAttribute('aria-current', 'true')
+
+  // Back in one Pane, the list is where it was left.
+  await message.press('Delete')
+  await expect(window.locator('.pane')).toHaveCount(1)
+  await row.click()
+  await expect(message).toHaveAttribute('aria-selected', 'true')
+  await window.getByRole('tab', { name: 'PAYMENTS.IN' }).click()
+  await expect(row).toBeInViewport()
+
+  // From the keyboard too.
+  await list.focus()
+  await window.keyboard.press('ArrowDown')
+  await window.keyboard.press('Enter')
+  await expect(window.getByRole('tab', { name: '…0000000000000038' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('a Message that isn’t text shows its properties, and that mqweb can’t give its payload', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'ORDERS.DEAD')
+  await window.getByRole('grid', { name: 'Messages on ORDERS.DEAD' }).getByRole('row').nth(1).click()
+  await expect(window.getByRole('group', { name: 'Properties' })).toContainText('MQDEAD')
+  await expect(window.getByRole('tabpanel')).toContainText('mqweb can’t return this Message’s payload')
+  await expect(window.getByTestId('editor')).toBeHidden()
 })

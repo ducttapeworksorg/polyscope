@@ -161,6 +161,14 @@ export const QueueIcon = () => (
   </svg>
 )
 
+/** An envelope, for one Message on a Queue. */
+export const MessageIcon = () => (
+  <svg {...base}>
+    <path d="M1.75 3.75h12.5v8.5H1.75z" />
+    <path d="M2 4.25l6 4.5 6-4.5" />
+  </svg>
+)
+
 /** Lines of text, for a Log Stream. */
 export const LogIcon = () => (
   <svg {...base}>

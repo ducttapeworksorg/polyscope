@@ -1,7 +1,7 @@
 // Requests to a broker's HTTP management API (mqweb, SEMP), shared by the Message Source Types read through one: signing
 // in with a password or a client certificate, over the Source's own trust and proxy settings.
 
-import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { CoreError } from './core-error'
 import { networkAgents, type ClientCertificate, type NetworkSettings } from './network-agents'
@@ -9,6 +9,9 @@ import { certificateCodes } from './network-errors'
 
 /** How long a broker may go quiet before it's given up on. */
 const timeout = 60_000
+
+/** The most an answer's headers may hold, in bytes: mqweb tells a Message's user properties in them, past Node's own 16 KB. */
+const maxHeaderSize = 1024 * 1024
 
 /** What reaching a broker's HTTP API takes: a Source's settings, with its secrets and files read in. */
 export interface BrokerHttpTarget extends Omit<NetworkSettings, 'clientCertificate'> {
@@ -20,6 +23,8 @@ export interface BrokerHttpTarget extends Omit<NetworkSettings, 'clientCertifica
 /** What a broker answered a request with. */
 export interface Answer {
   status: number
+  /** By name, in lower case. */
+  headers: IncomingHttpHeaders
   /** Its body, or as much of it as was asked for. */
   body: Buffer
   /** How long its whole body is, in bytes. */
@@ -62,7 +67,7 @@ async function answerOf(response: IncomingMessage, head = Infinity): Promise<Ans
     // Leaving the loop closes the connection, so the rest of a huge payload never comes.
     if (read >= head && read < said) break
   }
-  return { status: response.statusCode ?? 500, body: Buffer.concat(chunks), length: read < said ? said : read }
+  return { status: response.statusCode ?? 500, headers: response.headers, body: Buffer.concat(chunks), length: read < said ? said : read }
 }
 
 /** The JSON object an answer holds; undefined for anything else, like a web page. */
@@ -93,7 +98,7 @@ export function createBrokerHttp(target: BrokerHttpTarget) {
       }
       return new Promise<Answer>((resolve, reject) => {
         const fail = (error: Error) => reject(reachError(error, target))
-        const options = { method: body ? 'POST' : 'GET', headers: sentHeaders, timeout }
+        const options = { method: body ? 'POST' : 'GET', headers: sentHeaders, timeout, maxHeaderSize }
         const onResponse = (response: IncomingMessage) => void answerOf(response, head).then(resolve, fail)
         const url = `${host}${path}`
         const sent = secure ? httpsRequest(url, { ...options, agent: agents.httpsAgent }, onResponse) : httpRequest(url, { ...options, agent: agents.httpAgent }, onResponse)

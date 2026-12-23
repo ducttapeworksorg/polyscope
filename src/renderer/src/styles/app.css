@@ -1990,7 +1990,7 @@ body.is-resizing-rows {
 }
 
 /* As wide as its columns need, so a narrow Pane scrolls them sideways. */
-.message-list > [role='table'] {
+.message-list__table {
   width: max-content;
   min-width: 100%;
 }
@@ -2009,6 +2009,7 @@ body.is-resizing-rows {
   padding: 0 14px;
   color: var(--text);
   white-space: nowrap;
+  cursor: pointer;
 }
 
 .message-list__row > span {
@@ -2020,6 +2021,10 @@ body.is-resizing-rows {
   background: var(--hover-tint);
 }
 
+.message-list__row.is-selected {
+  background: var(--slate-700);
+}
+
 .message-list__row--head,
 .message-list__row--head:hover {
   position: sticky;
@@ -2027,6 +2032,7 @@ body.is-resizing-rows {
   background: var(--slate-800);
   border-bottom: 1px solid var(--line);
   color: var(--text-dim);
+  cursor: default;
 }
 
 /* Not on the row, whose columns are as many characters wide as the other rows' only in the same font. */
@@ -2047,6 +2053,61 @@ body.is-resizing-rows {
 .message-list__row > .message-list__note {
   color: var(--text-faint);
   font-style: italic;
+}
+
+/* ---------- Message ---------- */
+
+/* Above the payload, folding away; a long one scrolls, leaving the payload most of the room. */
+.message-properties {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.message-properties > summary {
+  padding: 5px 14px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.message-properties__body {
+  max-height: min(200px, 30vh);
+  overflow: auto;
+  padding: 0 14px 8px;
+}
+
+/* As many columns as fit an MQ Message ID each on one line; one in a narrow Pane. */
+.message-properties__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr));
+  gap: 2px 24px;
+  margin: 0;
+}
+
+.message-properties__pair {
+  display: grid;
+  grid-template-columns: 15ch minmax(0, 1fr);
+  gap: 10px;
+}
+
+.message-properties__pair dt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+.message-properties__pair dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.message-properties__heading {
+  margin: 8px 0 2px;
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 /* ---------- Large File Viewer ---------- */

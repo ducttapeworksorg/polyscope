@@ -77,6 +77,22 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek }: FakeM
         .map((message) => ({ id: message.id, ...(capabilities.messageTime && { time: message.time }), ...(detailsWithPeek && { details: detailsOf(message) }) }))
       return { messages, ...(next < waiting.length && { cursor: String(next) }) }
     },
+    async readMessage(path, messageId) {
+      if (!capabilities.peek) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'The fake was told not to Peek')
+      const message = messagesOn(path).find(({ id }) => id === messageId)
+      if (!message) throw new CoreError('MESSAGE_GONE', `No Message ${messageId}`)
+      const { id, payload, time, deliveries } = message
+      return {
+        properties: {
+          id,
+          correlationId: `c-${payload}`,
+          redeliveryCount: deliveries,
+          ...(capabilities.messageTime && { time }),
+          userProperties: [{ name: 'tenant', value: 'eu', type: 'string' }]
+        },
+        payload: { state: 'read', bytes: Buffer.from(payload) }
+      }
+    },
     ...(!detailsWithPeek && {
       async peekDetails(path, messageIds) {
         const waiting = messagesOn(path)

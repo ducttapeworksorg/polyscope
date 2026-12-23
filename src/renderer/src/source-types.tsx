@@ -6,6 +6,7 @@ import {
   dockerStandaloneGroup,
   filesWorkloadKinds,
   isMessageSource,
+  messageAt,
   queueNameOf,
   type AwsAuth,
   type AzureBlobAuth,
@@ -1183,9 +1184,11 @@ function SolaceFields(props: FieldsProps<SolaceSettings>) {
   )
 }
 
-/** Where a Message Source's node is: `broker`, the part of its broker the Source shows, then its Queue's name. */
+/** Where a Message Source's node or Message is: `broker`, the part of its broker the Source shows, then its Queue's name, and a Message's ID. */
 function queuePath(broker: string, path: SourcePath) {
   if (!path) return broker
+  const message = messageAt(path)
+  if (message) return `${broker}: ${queueNameOf(message.queuePath)} ${message.messageId}`
   return `${broker}: ${queueNameOf(path) ?? t('messageGroup.queues')}`
 }
 

@@ -102,6 +102,10 @@ export function createSolaceMessageSource(target: SolaceTarget, { pageSize = que
       }))
   }
 
+  const needsClient = async (): Promise<never> => {
+    throw new CoreError('SOLACE_CLIENT_REQUIRED', 'SEMP tells of a Queue’s Messages, but not what’s in them')
+  }
+
   return {
     capabilities: { peek: false, follow: false, queueDepth: true, messageTime: false },
     /** Fails unless the Message VPN is there and its queues can be listed, without reading them all. */
@@ -110,9 +114,8 @@ export function createSolaceMessageSource(target: SolaceTarget, { pageSize = que
       await ask('/queues?count=1&select=queueName')
     },
     listPage: createQueueTree(readQueues, pageSize),
-    async peek() {
-      throw new CoreError('SOLACE_CLIENT_REQUIRED', 'SEMP tells of a Queue’s Messages, but not what’s in them')
-    },
+    peek: needsClient,
+    readMessage: needsClient,
     close: http.close
   } satisfies MessageSource & { checkAccess(): Promise<void> }
 }

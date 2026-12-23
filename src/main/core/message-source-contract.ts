@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
+import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type MessageProperties, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
 import type { MessageSource } from './message-source'
 
 export interface MessageContractSubject {
@@ -8,6 +8,10 @@ export interface MessageContractSubject {
   queue: string
   /** Their payloads, short lines of text, in the order the broker would deliver them. */
   payloads: string[]
+  /** What the first of them says beside its ID and, from a Source Type whose Messages tell, its time. */
+  properties: Partial<MessageProperties>
+  /** An ID no Message on `queue` has, though one could. */
+  missingMessage: string
   /** The name of a Queue with nothing waiting on it. */
   emptyQueue: string
   /**
@@ -127,6 +131,7 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
         const { messageSource, queue, emptyQueue } = await subject()
         for (const name of [queue, emptyQueue]) {
           await expect(messageSource.peek(queuePathOf(name), { count: 2 }), name).rejects.toMatchObject({ code: expect.stringMatching(/./) })
+          await expect(messageSource.readMessage(queuePathOf(name), 'any'), name).rejects.toMatchObject({ code: expect.stringMatching(/./) })
         }
       })
       return
@@ -164,6 +169,26 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
       for (const path of ['', queuesPath, 'nope']) await expect(messageSource.peek(path, { count: 2 }), path).rejects.toMatchObject({ code: 'NOT_A_QUEUE' })
     })
 
+    it('reads one Message by its ID: its properties, and its whole payload', async () => {
+      const { messageSource, queue, payloads, properties } = await subject()
+      const { messages } = await messageSource.peek(queuePathOf(queue), { count: 3 })
+      const read = await Promise.all(messages.map(({ id }) => messageSource.readMessage(queuePathOf(queue), id)))
+
+      expect(read.map((message) => message.properties.id)).toEqual(messages.map(({ id }) => id))
+      expect(read.map((message) => message.properties.time)).toEqual(messages.map(({ time }) => time))
+      expect(read.map(({ payload }) => payload.state === 'read' && new TextDecoder().decode(payload.bytes))).toEqual(payloads)
+      expect(read[0]!.properties).toMatchObject(properties)
+    })
+
+    it('says a Message that isn’t on the Queue is gone, and a Queue that isn’t there not found', async () => {
+      const { messageSource, queue, emptyQueue, missingMessage } = await subject()
+      const { messages } = await messageSource.peek(queuePathOf(queue), { count: 1 })
+      await expect(messageSource.readMessage(queuePathOf(queue), missingMessage)).rejects.toMatchObject({ code: 'MESSAGE_GONE' })
+      await expect(messageSource.readMessage(queuePathOf(emptyQueue), messages[0]!.id)).rejects.toMatchObject({ code: 'MESSAGE_GONE' })
+      await expect(messageSource.readMessage(queuePathOf('NO.SUCH.QUEUE'), messages[0]!.id)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      for (const path of ['', queuesPath, 'nope']) await expect(messageSource.readMessage(path, messages[0]!.id), path).rejects.toMatchObject({ code: 'NOT_A_QUEUE' })
+    })
+
     it('only ever Peeks: whatever it’s asked, no Message is taken or delivered', async () => {
       const { messageSource, queue, untouched } = await subject()
       const before = await untouched()
@@ -171,6 +196,7 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
 
       const first = await peekAll(messageSource, queuePathOf(queue), 1)
       await listAll(messageSource, queuesPath)
+      for (const { id } of first.messages) await messageSource.readMessage(queuePathOf(queue), id)
       const second = await peekAll(messageSource, queuePathOf(queue), 2)
       messageSource.close?.()
 

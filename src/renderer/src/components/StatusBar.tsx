@@ -6,7 +6,7 @@ import { t } from '../i18n'
 import { formatCount, formatDateTime, formatSize } from '../i18n/format'
 import { allLanguages, languageName } from '../monaco'
 import { uiFor } from '../source-types'
-import { isLog, type OpenTab } from '../workspace'
+import { editorTextOf, isLog, type OpenTab } from '../workspace'
 import { QuickPick, type PickOption } from './QuickPick'
 
 interface Props {
@@ -40,7 +40,7 @@ interface OpenPicker {
 
 /**
  * Facts about the active tab: its Environment and where it's from, then a file's size, modified time,
- * encoding and language, or how many lines of a Log Stream, or Messages of a Queue, are shown. The app's own update and version end it.
+ * encoding and language, a Message's payload's size, encoding and language, or how many lines of a Log Stream, or Messages of a Queue, are shown. The app's own update and version end it.
  */
 export function StatusBar({ activeTab, environment, onPickEncoding, onPickLanguage, logLineCount, update, version }: Props) {
   const [picker, setPicker] = useState<OpenPicker | null>(null)
@@ -60,7 +60,9 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
   }
   const { source, file, openAs } = activeTab
   const { Icon, fullPath } = uiFor(source.type)
-  const language = file.view === 'editor' ? (activeTab.language ?? file.language) : null
+  const text = editorTextOf(file)
+  const language = text ? (activeTab.language ?? text.language) : null
+  const size = file.view === 'message' ? (file.payload.state === 'read' ? file.payload.size : undefined) : 'size' in file ? file.size : undefined
   const shownPicker = picker?.tabKey === activeTab.key ? picker : null
 
   // A Large File's lines are found by their line feed bytes, which UTF-16 doesn't have.
@@ -70,14 +72,14 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
     ...encodings.map((encoding) => ({
       value: encoding,
       label: encodingLabel(encoding),
-      ...((file.view === 'editor' || file.view === 'large') && file.encoding === encoding && { detail: t('encoding.current') })
+      ...((text ?? (file.view === 'large' ? file : undefined))?.encoding === encoding && { detail: t('encoding.current') })
     }))
   ]
   const languageOptions = (): PickOption[] =>
     allLanguages().map(({ id, name }) => ({
       value: id,
       label: name,
-      ...(file.view === 'editor' && file.language === id && { detail: t('language.detected') })
+      ...(text?.language === id && { detail: t('language.detected') })
     }))
 
   return (
@@ -104,27 +106,31 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
         </span>
       ) : (
         <>
-          <span className="statusbar__item statusbar__item--end" title={t('status.size')}>
-            {formatSize(file.size)}
-            {file.compression && ` (${t(`compression.${file.compression}`)})`}
+          <span className="statusbar__item statusbar__item--end" title={t(file.view === 'message' ? 'status.payloadSize' : 'status.size')}>
+            {size !== undefined && formatSize(size)}
+            {file.view !== 'message' && file.compression && ` (${t(`compression.${file.compression}`)})`}
           </span>
-          <span className="statusbar__item" title={t('status.modified')}>
-            {formatDateTime(file.modifiedTime)}
-          </span>
+          {file.view !== 'message' && (
+            <span className="statusbar__item" title={t('status.modified')}>
+              {formatDateTime(file.modifiedTime)}
+            </span>
+          )}
           {file.view === 'large' && (
             <span className="statusbar__item" title={t('status.largeFile.tooltip')}>
               {t('status.largeFile')}
             </span>
           )}
-          <button
-            type="button"
-            className="statusbar__item statusbar__button"
-            title={t('status.reopenWithEncoding')}
-            aria-label={t('status.encodingLabel', { encoding: statusEncoding(activeTab) })}
-            onClick={(event) => setPicker({ kind: 'encoding', tabKey: activeTab.key, anchor: event.currentTarget })}
-          >
-            {statusEncoding(activeTab)}
-          </button>
+          {(file.view !== 'message' || text) && (
+            <button
+              type="button"
+              className="statusbar__item statusbar__button"
+              title={t('status.reopenWithEncoding')}
+              aria-label={t('status.encodingLabel', { encoding: statusEncoding(activeTab) })}
+              onClick={(event) => setPicker({ kind: 'encoding', tabKey: activeTab.key, anchor: event.currentTarget })}
+            >
+              {statusEncoding(activeTab)}
+            </button>
+          )}
           {language && (
             <button
               type="button"
@@ -209,8 +215,10 @@ function VersionItem({ version }: { version: string | null }) {
 
 /** What the encoding item says: the encoding text was decoded with, or how undecoded bytes are shown. */
 function statusEncoding({ file }: OpenTab) {
-  if (isLog(file) || file.view === 'messages') return ''
-  if (file.view === 'editor' || file.view === 'large') return encodingLabel(file.encoding)
+  const text = editorTextOf(file)
+  if (text) return encodingLabel(text.encoding)
+  if (isLog(file) || file.view === 'messages' || file.view === 'message' || file.view === 'editor') return ''
+  if (file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
   // A large file's dump stops short of its end, and says so; a Large compressed file's length isn't known, so it may.
   return file.contentLength === undefined || file.shownLength < file.contentLength ?t('encoding.hexPartial', { size: formatSize(file.shownLength) }) : t('encoding.hex')

@@ -7,7 +7,7 @@ import { brokerStateOf, testMqTarget } from './mq-test-broker'
 
 const capabilities = { peek: true, follow: false, queueDepth: true, messageTime: false }
 /** The Queues tests/mq/broker.sh seeds, which the stand-in has too. */
-const seeded = { queue: 'ORDERS.IN', payloads: ['one', 'two', 'three'], emptyQueue: 'ORDERS.EMPTY', deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE', systemPrefix: 'SYSTEM.' }
+const seeded = { queue: 'ORDERS.IN', payloads: ['one', 'two', 'three'], properties: { priority: 0, persistent: false, expiresAt: 'never' as const, format: 'MQSTR' }, missingMessage: `${'0'.repeat(47)}1`, emptyQueue: 'ORDERS.EMPTY', deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE', systemPrefix: 'SYSTEM.' }
 
 const targetOf = ({ url, user, password }: TestMqweb): IbmMqTarget => ({ host: url, queueManager: 'QM1', signIn: { user, password }, verifyTls: true, proxyUrl: '' })
 
