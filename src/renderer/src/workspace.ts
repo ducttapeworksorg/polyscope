@@ -1,9 +1,11 @@
 import type {
+  CaughtMessageSummary,
   EarlierLog,
   FileLog,
   FollowEndReason,
   FollowedFile,
   FollowedLog,
+  FollowedTopic,
   LanguageId,
   LastNLines,
   LogNode,
@@ -60,8 +62,27 @@ export interface LogFailed {
   message: string
 }
 
-/** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), a Peeked Queue's Messages, or one Message. */
-export type TabContent = OpenedFile | PeekedQueue | OpenedMessage | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
+/** Why a Topic Subscription's Follow stopped: the user stopped it, or its Source or connection went. */
+export type TopicStopReason = 'stopped' | Extract<FollowEndReason, 'disconnected' | 'connectionLost'>
+
+/** A row of a Followed Topic Subscription's list: a Message it caught, numbered from the first, or a mark where a Follow stopped. */
+export type TopicRow = { kind: 'message'; number: number; message: CaughtMessageSummary } | { kind: 'mark'; reason: TopicStopReason; at: number }
+
+/** A Topic Subscription and the Messages it caught, over one Follow after another. */
+export interface TopicList extends FollowedTopic {
+  /** Newest last. */
+  rows: TopicRow[]
+  /** How many Messages it has caught, those dropped since included. */
+  caughtCount: number
+  /** How many rows have been dropped from its start. */
+  droppedRows: number
+}
+
+/** The list a Topic Subscription starts with: none, as a topic keeps no history. */
+export const topicListOf = (followed: FollowedTopic): TopicList => ({ ...followed, rows: [], caughtCount: 0, droppedRows: 0 })
+
+/** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), a Peeked Queue's Messages, those a Topic Subscription caught, or one Message. */
+export type TabContent = OpenedFile | PeekedQueue | TopicList | OpenedMessage | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
 
 /** Whether a tab's content is shown in a log view. */
 export const isLog = (content: TabContent): content is LogSnapshot | FileLog | LogTooLarge | LogFailed =>
@@ -179,7 +200,7 @@ export interface OpenTab {
   openAs?: ShownAs
   /** The language the user picked, highlighting the file instead of the detected one. */
   language?: LanguageId
-  /** A log tab's Follow while it goes on: the one its content came with. */
+  /** A log or Topic Subscription tab's Follow while it goes on: the one its content came with. */
   follow?: FollowState
   /** Whether a log tab shows its timestamps in UTC rather than local time. */
   utc?: boolean
@@ -218,7 +239,7 @@ export interface ContainerLog {
   name: string
 }
 
-/** A Follow under way in a log tab: new lines are added as they come, unless it's paused. */
+/** A Follow under way in a tab: new lines, or Messages, are added as they come, unless it's paused. */
 export interface FollowState {
   followId: string
   paused: boolean
@@ -303,7 +324,7 @@ export function reviseTabs(ws: Workspace, change: (tab: OpenTab) => OpenTab | un
 }
 
 /** The Follow a log was read with, if any, running: its tab shows it and stops it when done with it. */
-const followOf = (file: TabContent): FollowState | undefined => ('followId' in file ? { followId: file.followId, paused: false } : undefined)
+const followOf = (file: TabContent | FollowedTopic): FollowState | undefined => ('followId' in file ? { followId: file.followId, paused: false } : undefined)
 
 /**
  * Whether a Log Stream, as read, says it has restarted, and whether it has Previous Logs and Since at all; nothing for
@@ -619,6 +640,43 @@ export function addMessageDetails(ws: Workspace, key: string, details: ReadonlyM
   return updateTab(ws, key, { file: { ...file, messages } })
 }
 
+/** The tab a Topic Subscription is Followed in with `followId`, while it is, and its list. */
+function topicTabOf(ws: Workspace, followId: string) {
+  const tab = allTabsOf(ws).find((open) => open.follow?.followId === followId)
+  return tab?.file.view === 'topic' ? { key: tab.key, list: tab.file } : undefined
+}
+
+/** Adds the Messages a Follow caught to the end of its Topic Subscription's list, dropping the oldest beyond as many as it keeps. */
+export function addCaughtMessages(ws: Workspace, followId: string, messages: CaughtMessageSummary[]): Workspace {
+  const tab = topicTabOf(ws, followId)
+  if (!tab) return ws
+  const { key, list } = tab
+  const rows = [...list.rows, ...messages.map((message, i): TopicRow => ({ kind: 'message', number: list.caughtCount + i + 1, message }))]
+  let excess = rows.filter(({ kind }) => kind === 'message').length - list.lastNMessages
+  let dropped = 0
+  while (excess > 0) if (rows[dropped++]!.kind === 'message') excess--
+  // A mark left first would say where nothing shown stopped.
+  while (dropped && rows[dropped]?.kind === 'mark') dropped++
+  return updateTab(ws, key, { file: { ...list, rows: rows.slice(dropped), caughtCount: list.caughtCount + messages.length, droppedRows: list.droppedRows + dropped } })
+}
+
+/** Marks where a Topic Subscription's Follow stopped, keeping the Messages it caught. */
+export function endTopicFollow(ws: Workspace, followId: string, reason: TopicStopReason, at: number): Workspace {
+  const tab = topicTabOf(ws, followId)
+  if (!tab) return ws
+  return updateTab(ws, tab.key, { file: { ...tab.list, rows: [...tab.list.rows, { kind: 'mark', reason, at }] }, follow: undefined })
+}
+
+/** Goes on with a Topic Subscription's list as it's Followed again. */
+export const followTopicAgain = (ws: Workspace, key: string, followed: FollowedTopic): Workspace =>
+  updateTab(ws, key, (tab) => (tab.file.view === 'topic' ? { ...tab, file: { ...tab.file, ...followed }, follow: followOf(followed), pinned: true } : tab))
+
+/** The Follows going on in Topic Subscriptions' tabs, of every Pane. */
+export const topicFollowIdsOf = (ws: Workspace) => allTabsOf(ws).flatMap((tab) => (tab.file.view === 'topic' && tab.follow ? [tab.follow.followId] : []))
+
+/** The lists of caught Messages open in the tabs of every Pane, which the core keeps until they're closed. */
+export const topicListIdsOf = (ws: Workspace) => new Set(allTabsOf(ws).flatMap(({ file }) => (file.view === 'topic' ? [file.topicListId] : [])))
+
 /** Changes how a log tab is shown or followed, leaving its content as it is. */
 export const setLogView = (ws: Workspace, key: string, change: Partial<Pick<OpenTab, 'follow' | 'utc' | 'wrap' | 'since'>>): Workspace =>
   updateTab(ws, key, change)
@@ -655,7 +713,8 @@ export function noteSlowed(ws: Workspace, followId: string, slowed: boolean): Wo
 /** Marks a Follow as over in whichever tab it was going on, leaving what it showed; and its Log Stream as gone if that's why. */
 export function endFollow(ws: Workspace, followId: string, reason?: FollowEndReason): Workspace {
   const tab = allTabsOf(ws).find((open) => open.follow?.followId === followId)
-  if (!tab) return ws
+  // A Topic Subscription's is over once its list has the mark that says so.
+  if (!tab || tab.file.view === 'topic') return ws
   const gone = reason === 'gone' && tab.file.view === 'log' && tab.file.of === 'logStream'
   return updateTab(ws, tab.key, { follow: undefined, ...(gone && { logStreamGone: true }) })
 }

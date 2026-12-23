@@ -63,7 +63,7 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { canPrettyPrint, defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, messagePathOf, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
+import { canPrettyPrint, defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, messagePathOf, queueNameOf, queuesPath, streamHas, topicOf, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
 import { defaultSettings, isPositiveWholeNumber, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
@@ -109,7 +109,7 @@ import { searchLargeFile, type LargeFileSearch } from './large-file-search'
 import { createLocalFileSource } from './local-file-source'
 import { startFollow, type Follow } from './log-follow'
 import { currentRunOf, type LogReadOptions, type LogSource, type LogStreamInfo } from './log-source'
-import type { MessageSource } from './message-source'
+import type { CaughtMessage, MessageSource } from './message-source'
 import { readCaBundle } from './network-agents'
 import { prettyPrint } from './pretty-print'
 import { createRegistryStore, emptyRegistry, type SavedSolaceMessaging, type SavedSource } from './registry-store'
@@ -124,6 +124,7 @@ import { findSshAgent } from './ssh-agent'
 import { readSshConfig, routeTo } from './ssh-config'
 import { connectSsh, type PresentedHostKey, type SshSignIn } from './ssh-connection'
 import { createSshFileSource } from './ssh-file-source'
+import { createTopicList, type TopicList } from './topic-list'
 
 const asCoreError = (error: unknown) =>
   error instanceof CoreError ? error : new CoreError('UNKNOWN', error instanceof Error ? error.message : String(error))
@@ -191,8 +192,8 @@ function withDefaults(saved: SavedSource): SavedSource {
       // Before hosts over SSH, every systemd Journal Source read this machine's journal.
       return { ...source, host: source.host ?? '', user: source.user ?? '', auth: source.auth ?? 'agent', keyFile: source.keyFile ?? '' }
     case 'solace':
-      // Before Peeking, every Solace Source listed its Queues through SEMP, and did no more.
-      return { ...source, queueList: source.queueList ?? 'semp', queueNames: source.queueNames ?? [] }
+      // Before Peeking, every Solace Source listed its Queues through SEMP, and did no more; before Following, none had Topic Subscriptions.
+      return { ...source, queueList: source.queueList ?? 'semp', queueNames: source.queueNames ?? [], topics: source.topics ?? [] }
     case 'kubernetesFiles':
     case 'kubernetesLogs':
     case 'ibmMq':
@@ -545,6 +546,9 @@ function messagingHostOf(input: string) {
   return `${parsed.protocol}//${parsed.hostname}:${parsed.port || port}`
 }
 
+/** Names typed one to a line, trimmed, each once, without blank ones. */
+const eachOnce = (names: string[] = []) => [...new Set(names.map((name) => name.trim()).filter(Boolean))]
+
 /** A Solace Source's settings, checked and trimmed. */
 function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
   const queueList = input.queueList ?? 'semp'
@@ -552,14 +556,14 @@ function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
   const host = named ? '' : brokerHostOf(input, 'broker’s SEMP', /\/SEMP(\/.*)?$/i)
   const messageVpn = input.messageVpn?.trim() ?? ''
   if (!messageVpn) throw new CoreError('MESSAGE_VPN_REQUIRED', 'A Solace Source needs a Message VPN')
-  const queueNames = named ? [...new Set((input.queueNames ?? []).map((name) => name.trim()).filter(Boolean))] : []
+  const queueNames = named ? eachOnce(input.queueNames) : []
   if (named && !queueNames.length) throw new CoreError('QUEUE_NAMES_REQUIRED', 'A Solace Source with no SEMP login needs the names of its Queues')
   const signIn = named ? { auth: 'password' as const, user: '', certFile: '', keyFile: '', ...brokerNetworkOf(input) } : brokerSignInOf(input)
   // With its address left blank, or cleared, it only lists its Queues.
   const peeks = named || !isBlank(input.messaging?.host)
   if (named && !input.messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'A Solace Source with no SEMP login needs a client username')
   const messaging = input.messaging && peeks && { host: messagingHostOf(input.messaging.host ?? ''), ...brokerUserOf(input.messaging, 'A Solace Source Peeking') }
-  return { type: 'solace', host, messageVpn, queueList, queueNames, ...signIn, ...(messaging && { messaging }) }
+  return { type: 'solace', host, messageVpn, queueList, queueNames, topics: eachOnce(input.topics), ...signIn, ...(messaging && { messaging }) }
 }
 
 /** A key prefix as a Source is rooted at it: no leading or trailing '/', blank for everything. */
@@ -1134,6 +1138,15 @@ export function createCore(options: CoreOptions = {}): Core {
     }
   }
 
+  // The lists of Messages Followed Topic Subscriptions caught that are open, by id, each with the Topic Subscription it's of, and the Follow adding to it, if any.
+  const topicLists = new Map<string, { sourceId: string; path: SourcePath; list: TopicList; followId?: string }>()
+
+  /** Stops a Follow as it's asked to, which its listeners aren't told of. */
+  const stopFollowing = (followId: string) => {
+    follows.get(followId)?.follow.stop()
+    follows.delete(followId)
+  }
+
   const cache = createLargeFileCache(
     options.cacheDir ?? (options.dataDir ? join(options.dataDir, 'large-file-cache') : join(tmpdir(), 'polyscope-large-file-cache')),
     () => settings.cacheSizeCap
@@ -1379,6 +1392,7 @@ export function createCore(options: CoreOptions = {}): Core {
     const page = await messageSource.listPage(path, cursor)
     const nodes = page.nodes.map((node) => {
       const shown = { ...node }
+      if (shown.kind === 'topic' && !messageSource.capabilities.follow) shown.unfollowable = true
       if (shown.kind !== 'queue') return shown
       if (!messageSource.capabilities.queueDepth) delete shown.depth
       if (!messageSource.capabilities.peek) shown.unpeekable = true
@@ -1533,10 +1547,10 @@ export function createCore(options: CoreOptions = {}): Core {
     if (options.openMessageSource) return options.openMessageSource()
     if (target.type === 'solace') {
       await settingsLoaded
-      const { queueList, queueNames, messageVpn, messaging } = target
+      const { queueList, queueNames, messageVpn, messaging, topics } = target
       const queues = queueList === 'named' ? { named: queueNames } : { semp: { ...(await brokerTargetReadIn(target, secret.main)), messageVpn } }
       const signIn = messaging && (() => solaceMessagingReadIn(target, messaging, secret.messaging))
-      return closedUnless(createSolaceMessageSource({ queues, ...(signIn && { messaging: signIn }), client: solaceClient }), (solace) => solace.checkAccess({ whole: testing }))
+      return closedUnless(createSolaceMessageSource({ queues, ...(signIn && { messaging: signIn }), topics, client: solaceClient }), (solace) => solace.checkAccess({ whole: testing }))
     }
     // Listing its Queues is all that shows a queue manager is there, and that signing in gave a role to.
     return closedUnless(createIbmMqMessageSource({ ...(await brokerTargetReadIn(target, secret.main)), queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
@@ -2108,6 +2122,76 @@ export function createCore(options: CoreOptions = {}): Core {
       return { ...fileLog, followId }
     },
 
+    async followTopic(sourceId, path, options = {}) {
+      await loaded
+      if (!isMessageSource(sourceFor(sourceId))) throw new CoreError('NOT_FOLLOWABLE', `Only a Message Source has Topic Subscriptions: ${path}`)
+      const name = topicOf(path)
+      if (name === undefined) throw new CoreError('NOT_A_TOPIC_SUBSCRIPTION', `Not a Topic Subscription: ${path}`)
+      // What comes before the Follow has an id to tell of it under.
+      const early: CaughtMessage[] = []
+      let receive = (message: CaughtMessage): void => {
+        early.push(message)
+      }
+      const { messageSource, connection } = await withMessageSource(sourceId, path, async (messageSource) => {
+        if (!messageSource.followTopic) throw new CoreError('NOT_FOLLOWABLE', `Its Source Type has no Topic Subscriptions: ${path}`)
+        return { messageSource, connection: await messageSource.followTopic(path, (message) => receive(message)) }
+      })
+      // Disconnected or reconnected while subscribing: this Follow would outlive the connection it was for.
+      const live = liveBackendOf(sourceId)
+      if (live?.kind !== 'messages' || live.messageSource !== messageSource) {
+        connection.stop()
+        throw new CoreError('SOURCE_DISCONNECTED', `${sourceFor(sourceId).name} was disconnected or reconnected while ${name} was subscribed to`)
+      }
+
+      const asked = options.topicListId === undefined ? undefined : topicLists.get(options.topicListId)
+      const goesOn = asked?.sourceId === sourceId && asked.path === path
+      const topicListId = goesOn ? options.topicListId! : randomUUID()
+      const open = goesOn ? asked : { sourceId, path, list: createTopicList() }
+      if (open.followId !== undefined) stopFollowing(open.followId)
+      const { lastNMessages } = settings
+      const followId = track(sourceId, (emit) => {
+        const follow = open.list.follow(lastNMessages, emit)
+        receive = follow.receive
+        return {
+          ...follow,
+          stop() {
+            connection.stop()
+            follow.stop()
+          }
+        }
+      })
+      open.followId = followId
+      topicLists.set(topicListId, open)
+      early.forEach(receive)
+      void connection.ended.then(() => {
+        if (!follows.has(followId)) return
+        stopFollowing(followId)
+        announceFollow({ followId, kind: 'ended', reason: 'connectionLost' })
+      })
+      return { view: 'topic', path, name, topicListId, lastNMessages, startedAt: open.list.startedAt, followId }
+    },
+
+    async openCaughtMessage(topicListId, messageId) {
+      const open = topicLists.get(topicListId)
+      const message = open?.list.get(messageId)
+      if (!open || !message) throw new CoreError('CAUGHT_MESSAGE_DROPPED', `No Message ${messageId} is kept`)
+      const { topic, properties, bytes, contentType, caughtAt } = message
+      return {
+        view: 'message',
+        path: `${open.path}/${messageId}`,
+        name: properties.applicationMessageId ?? topic,
+        peekedAt: caughtAt,
+        properties: { topic, ...properties },
+        payload: payloadShown(bytes, contentType, undefined)
+      }
+    },
+
+    async closeTopicList(topicListId) {
+      const followId = topicLists.get(topicListId)?.followId
+      topicLists.delete(topicListId)
+      if (followId !== undefined) stopFollowing(followId)
+    },
+
     async pauseFollow(followId) {
       follows.get(followId)?.follow.pause()
     },
@@ -2117,8 +2201,7 @@ export function createCore(options: CoreOptions = {}): Core {
     },
 
     async stopFollow(followId) {
-      follows.get(followId)?.follow.stop()
-      follows.delete(followId)
+      stopFollowing(followId)
     },
 
     async rememberLastNLines(sourceId, lastNLines) {

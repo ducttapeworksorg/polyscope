@@ -410,15 +410,15 @@ Some things can't be shown:
 
 ## Solace PubSub+
 
-The Queues of one Message VPN, and the Messages on them. Polyscope lists Queues, each with how many Messages are waiting on it, through **SEMP**, the broker's management API, and opens them with Solace's own messaging client, **`solclientjs`**, which you install. It only ever **Peeks**: it never publishes, takes, acknowledges, moves or deletes a Message, and leaves nothing on the broker once it disconnects.
+The Queues of one Message VPN, the Messages on them, and those published to its topics. Polyscope lists Queues, each with how many Messages are waiting on it, through **SEMP**, the broker's management API, and opens them, and Follows topics, with Solace's own messaging client, **`solclientjs`**, which you install. It only ever **Peeks** at Queues, and is sent copies of what's published to topics: it never publishes, takes, acknowledges, moves or deletes a Message, and leaves nothing on the broker once it disconnects.
 
 A Source can have either of the two, or both:
 
-| | Lists Queues | Shows depths | Opens Messages |
-| --- | --- | --- | --- |
-| A SEMP login alone | Yes | Yes | No |
-| `solclientjs` and a client username alone | Those you name | No | Yes |
-| Both | Yes | Yes | Yes |
+| | Lists Queues | Shows depths | Opens Messages | Follows topics |
+| --- | --- | --- | --- | --- |
+| A SEMP login alone | Yes | Yes | No | No |
+| `solclientjs` and a client username alone | Those you name | No | Yes | Yes |
+| Both | Yes | Yes | Yes | Yes |
 
 With neither, there's nothing a Source could do, and Polyscope won't add it.
 
@@ -437,8 +437,9 @@ Under Remote-SSH, WSL and Dev Containers, the VS Code extension runs on the remo
 
 - **To list Queues, the broker's SEMP address.** It's the address PubSub+ Manager opens at. A software broker serves it on port 1943 (`https`) or 8080 (`http`) unless that's been changed; for PubSub+ Cloud, it's with the service's management connection details.
 - **And a management user with read-only access to the Message VPN.** That's a login for PubSub+ Manager and SEMP, with the VPN access level `read-only`; it needs no global access. A **client username**, which applications connect with, isn't one: SEMP refuses it as a wrong password.
-- **To open Messages, the broker's messaging address.** It's where applications connect: on port 55443 over TLS (`tcps`) or 55555 without (`tcp`), unless that's been changed.
+- **To open Messages and Follow topics, the broker's messaging address.** It's where applications connect: on port 55443 over TLS (`tcps`) or 55555 without (`tcp`), unless that's been changed.
 - **And a client username with `read-only` permission on the Queues.** That lets it Peek them, and not take a Message, which is all Polyscope needs. Its client profile has to let it receive guaranteed messages, as it does unless that's been changed.
+- **To Follow topics, that the client username may subscribe to them.** Its ACL profile's subscribe rules say which. It needs nothing else for it: no Queue, no endpoint, and no guaranteed messages.
 
 ### Settings
 
@@ -450,9 +451,10 @@ Under Remote-SSH, WSL and Dev Containers, the VS Code extension runs on the remo
 - **Sign in with**:
   - **Password**: the management **User** and **Password**. The password is stored encrypted.
   - **Client certificate**: a **Certificate file**, PEM or PKCS #12 (`.p12`, `.pfx`), which the broker is set up to map to a user. A PEM certificate's **Private key file** can be left blank if the key is in the same file. A **Passphrase**, for an encrypted key or a PKCS #12 file, is stored encrypted; the files are read from where they are each time the Source connects.
-- **Peeking**, how it opens Queues. With a SEMP login, leave its address blank to only list them.
+- **Messaging**, how it opens Queues and Follows topics. With a SEMP login, leave its address blank to only list them.
   - **Messaging address**: like `tcps://solace.internal:55443`; `tcps`, and the usual port, are assumed. `wss` and `ws` addresses work too.
   - **Sign in with**: a **Client username** and **Client password**, or a client certificate, as for SEMP.
+  - **Topic Subscriptions**: the topics to show in the sidebar, one to a line, or none. See [Topics](#topics).
 - **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own, for both addresses.
 - **Verify TLS certificates**: turn it off only when you must. The Source shows a **TLS** warning while it's off.
 - **Proxy**, for SEMP alone: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply. `solclientjs` can't use a proxy, so the messaging address is always reached directly.
@@ -466,6 +468,27 @@ A new Source is named after its Message VPN. **Test connection** checks both way
 Dead-letter Queues, which Solace calls dead message queues, are marked **Dead-letter**: any queue that another names as its dead message queue, and `#DEAD_MSG_QUEUE`, the one queues use unless they name another. Among Queues you named, only that last is known for one. Temporary queues, and the broker's own whose names start with `#`, are hidden, but for `#DEAD_MSG_QUEUE`.
 
 Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again.
+
+**Topics** lists the Topic Subscriptions you saved on the Source. It's there once the Source can Follow them, or has some.
+
+### Topics
+
+Click a Topic Subscription under **Topics** to **Follow** it: the Messages published to it from then on appear as they come, newest last. To Follow one without saving it, choose **+** (**Follow a topic…**) on the **Topics** row and type it in.
+
+A Topic Subscription is a topic, like `orders/new`, or a pattern with Solace's wildcards: `*` stands for the rest of one level, as in `payments/*/failed`, and `>`, at the end, for one or more levels, as in `orders/>`.
+
+- **A topic keeps no history.** Only Messages published while you Follow it are shown: none from before, nor from while it's stopped.
+- **The list keeps the latest 1,000 Messages**, dropping the oldest. Change that with **Followed Messages kept** in Settings. Should their payloads come to more than 256 MB, the oldest stay listed but can't be opened.
+- **Pause** holds new Messages back while you read, up to as many as the list keeps, and **Resume** shows them. Turn **Follow** off to stop; a mark shows where it stopped, and the Messages caught stay. Turned on again, it adds to the same list.
+- **Opening a Message** shows its properties and payload in a new tab, every time. The broker can't find it again, so it has no **Refresh**, and one the list has dropped can't be opened. Closing the list's tab lets go of its Messages, but for those open in tabs.
+- **Disconnecting the Source**, or its connection dropping, stops its Follows and leaves their tabs open. After a drop, turn **Follow** on again to reconnect.
+
+Following takes nothing from your applications, and leaves nothing on the broker once it stops:
+
+- Each Follow is a direct subscription over a connection of its own, which the broker forgets as that closes. No queue or endpoint is made.
+- Every subscriber gets its own copy of a Message. When a publisher marks one to be delivered to a single subscriber, Polyscope subscribes at the lowest priority, so an application gets it while there's one to.
+- A **shared subscription** (`#share/…`) splits Messages among the applications sharing it, so Following it would take some from them. Polyscope refuses it: Follow the topic itself instead.
+- Messages come as direct ones, even those published as persistent, so neither that nor a Message ID is shown, unless its application gave it one. A broker drops direct Messages for a client that can't keep up, so a very busy topic's list may have gaps.
 
 ### Messages
 

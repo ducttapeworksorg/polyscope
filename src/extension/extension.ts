@@ -184,8 +184,8 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
    * VS Code's editor. With `polyscope.ownViewer` on: a file in VS Code's editor unless it's a Large File; Large Files,
    * Log Streams, Follows and Messages in a viewer tab. Off: everything in VS Code's editor, a Log Stream as a snapshot
    * of its Last N lines, a Message as its payload with its properties in the hover, bar a file over the "open anyway"
-   * limit, refused; Follows aren't offered then. Either way a Queue's Message list opens in a viewer tab, as VS Code's
-   * editor has nothing like it, and so does a Message with no payload to show, for its properties.
+   * limit, refused; Follows aren't offered then. Either way a Queue's or Topic Subscription's Message list opens in a viewer tab, as VS
+   * Code's editor has nothing like it, and so does a Message a Topic Subscription caught, which can't be read again by its path, and so does a Message with no payload to show, for its properties.
    */
   async function open(request: OpenRequest) {
     const { kind, sourceId, path, pinned, inEditor } = request
@@ -193,7 +193,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     const inVsCodeEditor = async (uri: Uri) => {
       await commands.executeCommand('vscode.open', uri, { preview: !pinned })
     }
-    if (kind === 'queue') return viewerTabs.open(request)
+    if (kind === 'queue' || kind === 'topic' || kind === 'caughtMessage') return viewerTabs.open(request)
     if (kind === 'file') {
       const large = !inEditor && (await isLargeFile(request))
       if (large && ownViewer()) return viewerTabs.open(request)

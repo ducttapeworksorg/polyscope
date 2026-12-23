@@ -22,7 +22,16 @@ describe('a fake Message Source', () => {
         emptyQueue: 'payments/eu',
         untouched: async () => messageSource.stateOf('orders.in'),
         deadLetterQueue: 'orders.dead',
-        systemPrefix: '#'
+        systemPrefix: '#',
+        topics: {
+          saved: ['payments/eu', 'orders/>'],
+          pattern: 'orders/>',
+          covered: ['orders/new', 'orders/eu/new'],
+          other: 'payments/eu',
+          shared: ['#share/app/orders/>'],
+          publish: async (topic, payload) => messageSource.publish(topic, payload),
+          heldForClients: async () => messageSource.heldForClients()
+        }
       }
     })
   }

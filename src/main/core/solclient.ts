@@ -1,6 +1,7 @@
 // Solace's messaging client for Node, `solclientjs`, loaded from a copy the user installed, as its licence doesn't let
 // Polyscope bundle it (ADR 0013): a build check fails if it's ever in a bundle (scripts/check-bundles.mts). Its types are
-// written out here, not imported, and hold only what Polyscope uses: nothing that takes, settles or publishes a Message.
+// written out here, not imported, and hold only what Polyscope uses: nothing that takes, settles or publishes a Message,
+// or makes an endpoint that would outlive its session.
 
 import { readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -25,6 +26,8 @@ export interface SolaceField {
 /** A Message as the client gives it; a getter gives null or undefined for what the Message doesn't say. */
 export interface SolaceMessage {
   getType(): number
+  /** The topic, or queue, it was published to. */
+  getDestination(): SolaceDestination | null | undefined
   getBinaryAttachment(): Uint8Array | string | null | undefined
   getXmlContent(): string | null | undefined
   getSdtContainer(): SolaceField | null | undefined
@@ -33,7 +36,7 @@ export interface SolaceMessage {
   getGuaranteedMessageId(): { toString(): string } | null | undefined
   getApplicationMessageId(): string | null | undefined
   getCorrelationId(): string | null | undefined
-  getReplyTo(): { getName(): string } | null | undefined
+  getReplyTo(): SolaceDestination | null | undefined
   getPriority(): number | null | undefined
   getGMExpiration(): number | null | undefined
   getSenderTimestamp(): number | null | undefined
@@ -52,22 +55,30 @@ export interface SolaceBrowser {
   disconnect(): void
 }
 
+/** A topic, or a pattern of them, or a queue. */
+export interface SolaceDestination {
+  getName(): string
+}
+
 export interface SolaceSession {
   on(event: number, listener: Listener<SolaceEvent>): unknown
+  on(event: number, listener: Listener<SolaceMessage>): unknown
   connect(): void
   disconnect(): void
   dispose(): void
+  /** Subscribes directly, for as long as the session lasts: no endpoint is made for it. */
+  subscribe(topic: SolaceDestination, requestConfirmation: true, correlationKey: unknown, timeout: number): void
   createQueueBrowser(properties: { queueDescriptor: { name: string; type: string; durable: boolean }; connectAttempts: number; windowSize: number }): SolaceBrowser
   updateProperty(property: number, value: string, timeout: number, correlationKey: unknown): void
 }
 
 export interface Solclient {
   Version: { version: string; summary: string; target?: { node?: boolean } }
-  SolclientFactory: { init(properties: object): unknown; createSession(properties: object): SolaceSession }
+  SolclientFactory: { init(properties: object): unknown; createSession(properties: object): SolaceSession; createTopicDestination(topic: string): SolaceDestination }
   SolclientFactoryProperties: new () => { profile?: unknown; logLevel?: unknown }
   SolclientFactoryProfiles: { version10: unknown }
   LogLevel: { FATAL: unknown }
-  SessionEventCode: Record<'UP_NOTICE' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'DISCONNECTED' | 'PROPERTY_UPDATE_OK' | 'PROPERTY_UPDATE_ERROR', number>
+  SessionEventCode: Record<'UP_NOTICE' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'DISCONNECTED' | 'PROPERTY_UPDATE_OK' | 'PROPERTY_UPDATE_ERROR' | 'MESSAGE' | 'SUBSCRIPTION_OK' | 'SUBSCRIPTION_ERROR', number>
   QueueBrowserEventName: Record<'UP' | 'DOWN_ERROR' | 'CONNECT_FAILED_ERROR' | 'MESSAGE', string>
   MutableSessionProperty: { CLIENT_DESCRIPTION: number }
   AuthenticationScheme: { BASIC: string; CLIENT_CERTIFICATE: string }

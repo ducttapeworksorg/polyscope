@@ -63,8 +63,9 @@ export function followLines(update: FollowUpdate, { timestamps, utc, of = 'logSt
       return [mark(t('logView.mark.failed', { reason: describeFailure(update), seconds: Math.round(update.retryIn / 1000) }))]
     case 'recovered':
       return [mark(t('logView.mark.recovered'))]
-    // Its tab says so instead.
+    // Its tab says so instead; and Messages are no log's.
     case 'slowed':
+    case 'messages':
       return []
     case 'ended':
       if (update.reason !== 'gone') return [mark(t(`logView.mark.ended.${update.reason}`))]

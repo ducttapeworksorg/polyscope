@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import type { EntryNode, LogStreamNode, QueueNode, SourceInfo } from '@shared/core-api'
+import type { EntryNode, LogStreamNode, QueueNode, SourceInfo, TopicNode } from '@shared/core-api'
 import type { UpdateStatus } from '@shared/updates'
 import { isExtensionCopy } from '../copy'
 import { EnvironmentsDialog } from './EnvironmentsDialog'
@@ -18,8 +18,10 @@ interface Props {
   onOpenLog(source: SourceInfo, node: LogStreamNode, options?: { pinned: boolean }): void
   /** Opens a Queue, Peeking it, in the preview tab, or in a tab of its own when pinned; without it, Queues don't open. */
   onOpenQueue?(source: SourceInfo, node: QueueNode, options?: { pinned: boolean }): void
-  /** Opens a file, Log Stream or Queue to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode): void
+  /** Opens a Topic Subscription, saved or not, Following it, in the preview tab, or in a tab of its own when pinned; without it, they don't open. */
+  onOpenTopic?(source: SourceInfo, node: TopicNode, options?: { pinned: boolean }): void
+  /** Opens a file, Log Stream, Queue or Topic Subscription to the side, in another Pane; without it, the tree offers no "Open to the Side". */
+  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode | TopicNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */
@@ -29,7 +31,7 @@ interface Props {
 }
 
 /** The Sources sidebar, with the Settings and Environments dialogs it opens. */
-export function SourcesPane({ ref, model, update, onOpenFile, onOpenLog, onOpenQueue, onOpenToSide, onFollowFile, onSaveFile, onOpenExtensionSettings }: Props) {
+export function SourcesPane({ ref, model, update, onOpenFile, onOpenLog, onOpenQueue, onOpenTopic, onOpenToSide, onFollowFile, onSaveFile, onOpenExtensionSettings }: Props) {
   const { settings, sources, environments } = model
   return (
     <>
@@ -45,6 +47,7 @@ export function SourcesPane({ ref, model, update, onOpenFile, onOpenLog, onOpenQ
         onOpenFile={onOpenFile}
         onOpenLog={onOpenLog}
         onOpenQueue={onOpenQueue}
+        onOpenTopic={onOpenTopic}
         onOpenToSide={onOpenToSide}
         onFollowFile={onFollowFile}
         onSaveFile={onSaveFile}

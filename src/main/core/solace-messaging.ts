@@ -1,6 +1,7 @@
-// Peeks the queues of a Solace Message VPN with Solace's own client (solclient.ts), signed in as a client username, over
-// one session kept open between Peeks. Only ever through a queue browser, which leaves every Message where it is and
-// needs no more than the queue's `read-only` permission: never through a consumer, whose Messages are taken (ADR 0011).
+// Peeks the queues of a Solace Message VPN, and Follows its Topic Subscriptions, with Solace's own client (solclient.ts),
+// signed in as a client username: Peeking over one session kept open between Peeks, and each Follow over one of its own,
+// whose direct subscription goes with it. It Peeks only ever through a queue browser, which leaves every Message where it is and
+// needs no more than the queue's `read-only` permission, never through a consumer, whose Messages are taken (ADR 0011).
 
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -9,9 +10,10 @@ import { join } from 'node:path'
 import { getCACertificates } from 'node:tls'
 import type { MessageProperties, UserProperty } from '@shared/core-api'
 import { CoreError } from './core-error'
+import type { CaughtMessage, TopicFollow } from './message-source'
 import type { Solclient, SolaceBrowser, SolaceEvent, SolaceField, SolaceMessage, SolaceSession } from './solclient'
 
-/** What signing in to a Message VPN to Peek takes: a Source's settings, with its secrets read in. */
+/** What signing in to a Message VPN to Peek or Follow takes: a Source's settings, with its secrets read in. */
 export interface SolaceMessagingTarget {
   /** The broker's messaging address, like `tcps://solace.internal:55443`. */
   host: string
@@ -24,7 +26,7 @@ export interface SolaceMessagingTarget {
 
 /** A Message as it was Peeked. */
 export interface SolaceRead {
-  properties: MessageProperties
+  properties: MessageProperties & { id: string }
   bytes: Uint8Array
   contentType?: string
 }
@@ -95,6 +97,32 @@ function browseError(client: Solclient, event: SolaceEvent, queue: string): Core
       return new CoreError('UNKNOWN', `${queue}: ${message}`)
   }
 }
+
+/** A failure to subscribe to a topic, told by an event or thrown, as a CoreError. */
+function subscribeError(client: Solclient, event: SolaceEvent, topic: string): CoreError {
+  const message = describe(event)
+  switch (nameOf(client, event)) {
+    case 'SUBSCRIPTION_ACL_DENIED':
+      return new CoreError('SOLACE_SUBSCRIBE_NOT_PERMITTED', `${topic}: ${message}`)
+    case 'SUBSCRIPTION_INVALID':
+    case 'INVALID_TOPIC_SYNTAX':
+      return new CoreError('INVALID_TOPIC_SUBSCRIPTION', message)
+    default:
+      return new CoreError('UNKNOWN', `${topic}: ${message}`)
+  }
+}
+
+/**
+ * A subscription shared among those that make it, each Message going to just one of them: Following it would take Messages
+ * from the applications sharing it (ADR 0011).
+ */
+const sharedSubscription = /^(#noexport\/)*#share(\/|$)/
+
+/**
+ * What a Follow's session signs in with besides: the lowest priority, so that a Message its publisher marked to be
+ * delivered to one subscriber goes to an application's subscription, not to Polyscope's, while there is one.
+ */
+const givingWay = { subscriberLocalPriority: 4, subscriberNetworkPriority: 4 }
 
 /** Text the client holds a byte to a character. */
 const bytesIn = (content: Uint8Array | string) => (typeof content === 'string' ? Buffer.from(content, 'latin1') : content)
@@ -170,6 +198,22 @@ export function readOf(client: Solclient, message: SolaceMessage): SolaceRead {
   }
 }
 
+/**
+ * A Message a direct subscription caught. The broker gives it no ID, and delivers a copy of its own to each subscriber, so
+ * whether it was published persistent, and how often it went to others, isn't told.
+ */
+function caughtOf(client: Solclient, message: SolaceMessage): CaughtMessage {
+  const topic = message.getDestination()?.getName() ?? ''
+  try {
+    const { properties, ...payload } = readOf(client, message)
+    const { id: _, persistent: __, redeliveryCount: ___, ...told } = properties
+    return { topic, properties: told, ...payload }
+  } catch {
+    // Its structure can't be read, which is no reason to hide that it came.
+    return { topic, properties: {}, bytes: bytesIn(message.getBinaryAttachment() ?? '') }
+  }
+}
+
 /** Every CA certificate trusted, in a file of its own for as long as `run` takes: the client reads them only from files. */
 async function withTrustStore<T>(caBundle: string | undefined, run: (path: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), 'polyscope-ca-'))
@@ -182,7 +226,7 @@ async function withTrustStore<T>(caBundle: string | undefined, run: (path: strin
   }
 }
 
-/** Signs in as `read` says when first needed, and again after the connection drops, with the client `load` gives then. */
+/** For Peeking, signs in as `read` says when first needed, and again after the connection drops, with the client `load` gives then; for a Follow, each time. */
 export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>, load: () => Promise<Solclient>) {
   interface Live {
     host: string
@@ -195,8 +239,17 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
   }
   let live: Promise<Live> | undefined
   let closed = false
+  // Those Following, to disconnect when it's closed.
+  const following = new Set<SolaceSession>()
 
-  const connect = async (client: Solclient, target: SolaceMessagingTarget, trustStore?: string): Promise<Live> => {
+  interface SessionOptions {
+    /** Session properties besides those signing in takes. */
+    extra?: object
+    /** Called once the session is over, or couldn't be made. */
+    onOver?(): void
+  }
+
+  const connect = async (client: Solclient, target: SolaceMessagingTarget, { extra, onOver }: SessionOptions, trustStore?: string): Promise<Live> => {
     const { host, messageVpn, signIn, verifyTls } = target
     const properties = {
       url: host,
@@ -207,6 +260,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
       connectRetries: 0,
       reconnectRetries: 0,
       connectTimeoutInMsecs: timeout,
+      ...extra,
       sslValidateCertificate: verifyTls,
       ...(trustStore !== undefined && { sslTrustStores: [trustStore] }),
       ...('user' in signIn
@@ -230,7 +284,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
         const end = (event: SolaceEvent) => {
           if (over) return
           over = true
-          live = undefined
+          onOver?.()
           fail(event)
           const error = new CoreError('UNREACHABLE', `${host}: ${closed ? 'disconnected' : describe(event)}`)
           for (const tell of ended) tell(error)
@@ -254,16 +308,18 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
     })
   }
 
-  const open = async () => {
+  const open = async (options: SessionOptions) => {
     const [client, target] = [await load(), await read()]
     const secure = /^(tcps|https|wss):/.test(target.host) && target.verifyTls
-    return secure ? withTrustStore(target.caBundle, (trustStore) => connect(client, target, trustStore)) : connect(client, target)
+    return secure ? withTrustStore(target.caBundle, (trustStore) => connect(client, target, options, trustStore)) : connect(client, target, options)
   }
 
+  const closedError = () => new CoreError('UNREACHABLE', 'The Source was disconnected')
+
   const signedIn = () => {
-    if (closed) return Promise.reject(new CoreError('UNREACHABLE', 'The Source was disconnected'))
+    if (closed) return Promise.reject(closedError())
     if (live) return live
-    const kept = open().then((made) => {
+    const kept = open({ onOver: () => (live = undefined) }).then((made) => {
       // Closed while it was signing in.
       if (closed) made.session.disconnect()
       return made
@@ -365,8 +421,57 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
       }
     },
 
+    /**
+     * Follows `topic`, a topic or a pattern of them, through a direct subscription over a session of its own, giving
+     * `receive` each Message published to it once the broker has taken the subscription.
+     */
+    async follow(topic: string, receive: (message: CaughtMessage) => void): Promise<TopicFollow> {
+      if (sharedSubscription.test(topic)) throw new CoreError('TOPIC_SUBSCRIPTION_SHARED', topic)
+      if (closed) throw closedError()
+      const { client, session, ended } = await open({ extra: givingWay })
+      if (closed) {
+        session.disconnect()
+        throw closedError()
+      }
+      following.add(session)
+      const events = client.SessionEventCode
+      let stopped = false
+      const over = new Promise<void>((resolve) => {
+        ended.add(() => {
+          following.delete(session)
+          if (!stopped) resolve()
+        })
+      })
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        if (following.delete(session)) session.disconnect()
+      }
+      try {
+        await new Promise<void>((resolve, reject) => {
+          ended.add(reject)
+          const refuse = (event: SolaceEvent) => reject(subscribeError(client, event, topic))
+          session.on(events.SUBSCRIPTION_OK, () => resolve())
+          session.on(events.SUBSCRIPTION_ERROR, refuse)
+          session.on(events.MESSAGE, (message: SolaceMessage) => {
+            if (!stopped) receive(caughtOf(client, message))
+          })
+          try {
+            session.subscribe(client.SolclientFactory.createTopicDestination(topic), true, topic, timeout)
+          } catch (error) {
+            refuse(error as SolaceEvent)
+          }
+        })
+      } catch (error) {
+        stop()
+        throw error
+      }
+      return { stop, ended: over }
+    },
+
     close() {
       closed = true
+      for (const session of following) session.disconnect()
       void live?.then(
         ({ session }) => session.disconnect(),
         () => undefined

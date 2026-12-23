@@ -1434,7 +1434,7 @@ body.is-resizing-rows {
   font-weight: 400;
 }
 
-/* A Source's actions, right-aligned; shown while its row is pointed at, focused or selected. */
+/* The actions of a Source, or its group of Topic Subscriptions, right-aligned; shown while its row is pointed at, focused or selected. */
 .tree-row__actions {
   display: none;
   flex: none;
@@ -1459,9 +1459,9 @@ body.is-resizing-rows {
   margin-left: 0;
 }
 
-.tree-row--source:hover .tree-row__actions,
-.tree-row--source:focus-within .tree-row__actions,
-.tree-row--source[aria-selected='true'] .tree-row__actions {
+.tree-row:hover .tree-row__actions,
+.tree-row:focus-within .tree-row__actions,
+.tree-row[aria-selected='true'] .tree-row__actions {
   display: flex;
 }
 
@@ -2080,6 +2080,20 @@ body.is-resizing-rows {
 .message-list__row > .message-list__note {
   color: var(--text-faint);
   font-style: italic;
+}
+
+/* Where a Topic Subscription's Follow stopped: across every column, nothing to open. */
+.message-list__row--mark,
+.message-list__row--mark:hover {
+  cursor: default;
+  border-block: 1px solid var(--line);
+  background: var(--slate-800);
+  color: var(--text-dim);
+  font-family: var(--font-ui);
+}
+
+.message-list__row--mark > span {
+  grid-column: 1 / -1;
 }
 
 /* ---------- Message ---------- */

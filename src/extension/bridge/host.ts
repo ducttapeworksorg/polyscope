@@ -63,16 +63,19 @@ const isCall = (value: unknown): value is CallMessage =>
  * come back as values with their code.
  */
 export function serveBridge({ core, log, shell, post }: Options) {
-  // The Follows and Large Files the webview started, to let go of with it: it can't, once it's gone.
+  // The Follows, Large Files and lists of caught Messages the webview started, to let go of with it: it can't, once it's gone.
   const follows = new Set<string>()
+  const topicLists = new Set<string>()
   const largeFiles = new Set<string>()
   let disposed = false
 
   const stopFollow = (followId: string) => void core.stopFollow(followId).catch(() => undefined)
   const closeLargeFile = (largeFileId: string) => void core.closeLargeFile(largeFileId).catch(() => undefined)
 
+  const closeTopicList = (topicListId: string) => void core.closeTopicList(topicListId).catch(() => undefined)
+
   /**
-   * Calls the core, noting the Follows (whichever call starts one) and Large Files the webview starts, and forgetting
+   * Calls the core, noting the Follows (whichever call starts one), Large Files and lists of caught Messages the webview starts, and forgetting
    * those it stops or closes itself. One that starts after the webview is gone is let go of at once. Tells the host
    * when Sources or Environments changed.
    */
@@ -81,9 +84,14 @@ export function serveBridge({ core, log, shell, post }: Options) {
     const [id] = args
     if (method === 'stopFollow') follows.delete(String(id))
     if (method === 'closeLargeFile') largeFiles.delete(String(id))
+    if (method === 'closeTopicList') topicLists.delete(String(id))
     if (result.ok && changingSources.has(method)) shell.sourcesChanged()
     if (!result.ok || !isRecord(result.value)) return result
-    const { followId, largeFileId } = result.value
+    const { followId, largeFileId, topicListId } = result.value
+    if (typeof topicListId === 'string') {
+      if (disposed) closeTopicList(topicListId)
+      else topicLists.add(topicListId)
+    }
     if (typeof followId === 'string') {
       if (disposed) stopFollow(followId)
       else follows.add(followId)
@@ -144,14 +152,16 @@ export function serveBridge({ core, log, shell, post }: Options) {
       }
     },
 
-    /** Stops forwarding core events, and stops the webview's Follows and closes its Large Files, once it's gone. */
+    /** Stops forwarding core events, and stops the webview's Follows and closes its Large Files and lists of caught Messages, once it's gone. */
     dispose(): void {
       for (const unsubscribe of unsubscribes) unsubscribe()
       disposed = true
       follows.forEach(stopFollow)
       largeFiles.forEach(closeLargeFile)
+      topicLists.forEach(closeTopicList)
       follows.clear()
       largeFiles.clear()
+      topicLists.clear()
     }
   }
 }

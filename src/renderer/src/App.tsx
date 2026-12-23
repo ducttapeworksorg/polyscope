@@ -173,10 +173,12 @@ export function App() {
         onOpenFile={tabsModel.openFile}
         onOpenLog={tabsModel.openLog}
         onOpenQueue={tabsModel.openQueue}
+        onOpenTopic={tabsModel.openTopic}
         onOpenToSide={(source, node) =>
           void (
             node.kind === 'logStream' ? tabsModel.openLog(source, node, { toSide: true })
             : node.kind === 'queue' ? tabsModel.openQueue(source, node, { toSide: true })
+            : node.kind === 'topic' ? tabsModel.openTopic(source, node, { toSide: true })
             : tabsModel.openFile(source, node, { toSide: true })
           )
         }

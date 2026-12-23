@@ -17,8 +17,9 @@ export interface PropertyShown {
  * Its user properties are apart, in `userProperties`. `formatTime` writes its times.
  */
 export function propertiesShown(properties: MessageProperties, formatTime = formatDateTime): PropertyShown[] {
-  const { id, applicationMessageId, correlationId, replyTo, priority, expiresAt, persistent, redeliveryCount, time, format } = properties
+  const { id, topic, applicationMessageId, correlationId, replyTo, priority, expiresAt, persistent, redeliveryCount, time, format } = properties
   const shown: { name: string; value: string | undefined; tooltip?: string }[] = [
+    { name: t('message.topic'), value: topic },
     { name: t('message.id'), value: id },
     { name: t('message.applicationMessageId'), value: applicationMessageId },
     { name: t('message.correlationId'), value: correlationId },

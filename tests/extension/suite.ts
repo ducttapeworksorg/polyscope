@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import * as vscode from 'vscode'
-import { cloudWatchSegment, messagePathOf, queuePathOf, type FollowEvent, type HostKey, type NewSource, type SourceInfo } from '@shared/core-api'
+import { cloudWatchSegment, messagePathOf, queuePathOf, topicPathOf, type FollowEvent, type HostKey, type NewSource, type SourceInfo } from '@shared/core-api'
 import { MB } from '@shared/settings'
 import { hasTestAccount, seedPrefix as seedBlobs, takesTokens, testAzureBlobSource, testEndpoint, testSasUrl } from '../../src/main/core/azure-blob-test-store'
 import { managedIdentity } from '../../src/main/core/azure-test-identity'
@@ -1213,6 +1213,32 @@ const firstRun: [string, () => Promise<void>][] = [
           await open({ kind: 'queue', path, name: 'orders.in', pinned: true, sourceId: source.id })
           await eventually(() => activeViewerTab('orders.in'))
           await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+
+          // A Topic Subscription is Followed in a viewer tab until that closes, and what it caught opens in a new one each time.
+          await open({ kind: 'topic', path: topicPathOf('orders/>'), name: 'orders/>', pinned: true, sourceId: source.id })
+          await eventually(() => activeViewerTab('orders/>'))
+          await eventually(() => assert.deepEqual(solclient.heldForClients(), ['orders/>']))
+          await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+          await eventually(() => assert.deepEqual(solclient.heldForClients(), []))
+
+          const caught: string[] = []
+          const unsubscribe = core.onFollowEvent((event) => event.kind === 'messages' && caught.push(...event.messages.map(({ id }) => id)))
+          const { topicListId } = await core.followTopic(source.id, topicPathOf('orders/>'))
+          solclient.publish('orders/new', { payload: 'live', applicationMessageId: 'app-1' })
+          await eventually(() => assert.equal(caught.length, 1))
+          unsubscribe()
+          const before = viewerTabs()
+          for (const count of [1, 2]) {
+            await open({ kind: 'caughtMessage', path: topicPathOf('orders/>'), name: 'orders/>', pinned: true, sourceId: source.id, caught: { topicListId, messageId: caught[0]! } })
+            // Both are named alike, so the count tells when the second is there.
+            await eventually(() => assert.equal(viewerTabs(), before + count))
+            await eventually(() => activeViewerTab('app-1'))
+          }
+          for (const left of [1, 0]) {
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+            await eventually(() => assert.equal(viewerTabs(), before + left))
+          }
+          await core.closeTopicList(topicListId)
           assert.deepEqual(solclient.taken(), [])
         } finally {
           await core.deleteSource(source.id)

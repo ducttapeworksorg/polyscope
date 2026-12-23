@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { LargeFile, LogNode, OpenedMessage, PayloadText, PeekedQueue, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
+import type { CaughtMessageSummary, FollowedTopic, LargeFile, LogNode, OpenedMessage, PayloadText, PeekedQueue, SourceInfo, TextFile, WorkloadKind } from '@shared/core-api'
 import {
+  addCaughtMessages,
   addEarlierLines,
   addMessageDetails,
   addPeekedPage,
@@ -21,7 +22,9 @@ import {
   resetPaneSizes,
   resizePanes,
   endFollow,
+  endTopicFollow,
   followIdsOf,
+  followTopicAgain,
   largeFileIdsOf,
   reviseTabs,
   hiddenLevelsOf,
@@ -50,6 +53,8 @@ import {
   logShownBy,
   sinceOffered,
   tabName,
+  topicListIdsOf,
+  topicListOf,
   toggleLevel,
   type Pane,
   type TabContent,
@@ -1077,5 +1082,37 @@ describe('Panes', () => {
       expect(tabIn(noteSlowed(ws(), 'f', true), 'g')?.follow?.slowed).toBe(true)
       expect(tabIn(endFollow(ws(), 'f', 'gone'), 'g')).toMatchObject({ follow: undefined, logStreamGone: true })
     })
+  })
+})
+
+describe('a Followed Topic Subscription’s list', () => {
+  const followed = (followId: string, lastNMessages = 3): FollowedTopic => ({ view: 'topic', path: 'topics/orders', name: 'orders', topicListId: 'list', lastNMessages, startedAt: 0, followId })
+  const caught = (...ids: string[]): CaughtMessageSummary[] => ids.map((id) => ({ id, topic: 'orders', caughtAt: 0, details: { state: 'read', size: 1, preview: id } }))
+  const opened = () => openTab(emptyWorkspace, { key: 't', source, file: topicListOf(followed('f1')) })
+  /** Its rows: each Message as its number and ID, each mark as why the Follow stopped. */
+  const rowsIn = (ws: Workspace) => {
+    const { file } = ws.panes[0]!.tabs[0]!
+    return file.view === 'topic' ? file.rows.map((row) => (row.kind === 'mark' ? `(${row.reason})` : `${row.number} ${row.message.id}`)) : null
+  }
+
+  it('adds Messages last, dropping the oldest beyond as many as it keeps, whose numbers stay', () => {
+    const two = addCaughtMessages(opened(), 'f1', caught('a', 'b'))
+    expect(rowsIn(two)).toEqual(['1 a', '2 b'])
+    const five = addCaughtMessages(two, 'f1', caught('c', 'd', 'e'))
+    expect(rowsIn(five)).toEqual(['3 c', '4 d', '5 e'])
+    expect(five.panes[0]!.tabs[0]!.file).toMatchObject({ droppedRows: 2 })
+    expect(addCaughtMessages(five, 'other', caught('x'))).toBe(five)
+  })
+
+  it('marks where its Follow stopped, keeping its Messages, and goes on after the mark when Followed again', () => {
+    const stopped = endTopicFollow(addCaughtMessages(opened(), 'f1', caught('a')), 'f1', 'connectionLost', 5)
+    expect(rowsIn(stopped)).toEqual(['1 a', '(connectionLost)'])
+    expect([...followIdsOf(stopped)]).toEqual([])
+    expect([...topicListIdsOf(stopped)]).toEqual(['list'])
+
+    const again = addCaughtMessages(followTopicAgain(stopped, 't', followed('f2')), 'f2', caught('b', 'c', 'd'))
+    expect([...followIdsOf(again)]).toEqual(['f2'])
+    expect(rowsIn(again)).toEqual(['2 b', '3 c', '4 d'])
+    expect(endTopicFollow(again, 'f1', 'stopped', 6)).toBe(again)
   })
 })

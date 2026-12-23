@@ -321,8 +321,10 @@ export interface NewSolaceSource extends NewMessageSource {
   queueList?: SolaceQueueList
   /** The names of its Queues, when it's the user who names them, needed then. */
   queueNames?: string[]
-  /** How it Peeks its Queues; left out, it only lists them. Needed when the user names them. */
+  /** How it Peeks its Queues, and Follows Topic Subscriptions; left out, it only lists them. Needed when the user names them. */
   messaging?: NewSolaceMessaging
+  /** Its saved Topic Subscriptions, shown in its tree: topics, or patterns with wildcards like `orders/>`. None when left out. */
+  topics?: string[]
 }
 
 /** The kinds of Workload a Kubernetes Files Source can browse: those whose pods run for good. */
@@ -577,6 +579,8 @@ export interface SolaceSourceInfo extends MessageSourceInfo {
   queueNames: string[]
   /** Left out when it can't Peek. */
   messaging?: SolaceMessagingInfo
+  /** Its saved Topic Subscriptions, each once, in the order given. */
+  topics: string[]
 }
 
 export interface KubernetesFilesSourceInfo extends SourceIdentity {
@@ -943,14 +947,14 @@ export interface MessageCapabilities {
   messageTime: boolean
 }
 
-/** A node in a Message Source's tree: a group, or a Queue. */
-export type MessageNode = MessageGroupNode | QueueNode
+/** A node in a Message Source's tree: a group, a Queue, or a saved Topic Subscription. */
+export type MessageNode = MessageGroupNode | QueueNode | TopicNode
 
-/** A group of nodes in a Message Source's tree: its Queues. */
+/** A group of nodes in a Message Source's tree: its Queues, or its saved Topic Subscriptions. */
 export interface MessageGroupNode {
   kind: 'messageGroup'
   /** What it's a group of. */
-  of: 'queues'
+  of: 'queues' | 'topics'
   name: string
   path: SourcePath
 }
@@ -976,16 +980,38 @@ export interface QueueNode {
 export const queuePathOf = (name: string): SourcePath => `${queuesPath}/${encodeURIComponent(name)}`
 
 /** The name of the Queue whose path `path` is, whether or not there's such a Queue; undefined for any other path. */
-export function queueNameOf(path: SourcePath): string | undefined {
-  if (!path.startsWith(`${queuesPath}/`)) return undefined
+export const queueNameOf = (path: SourcePath): string | undefined => nameUnder(queuesPath, path)
+
+/** The name escaped as the one part of `path` under `group`; undefined for any other path. */
+function nameUnder(group: SourcePath, path: SourcePath): string | undefined {
+  if (!path.startsWith(`${group}/`)) return undefined
   try {
-    const name = decodeURIComponent(path.slice(queuesPath.length + 1))
-    return name && queuePathOf(name) === path ? name : undefined
+    const name = decodeURIComponent(path.slice(group.length + 1))
+    return name && `${group}/${encodeURIComponent(name)}` === path ? name : undefined
   } catch {
     // Not something encodeURIComponent wrote.
     return undefined
   }
 }
+
+/** The path, and name, of a Message Source's group of saved Topic Subscriptions. */
+export const topicsPath = 'topics'
+
+/** A saved Topic Subscription in a Message Source's tree. */
+export interface TopicNode {
+  kind: 'topic'
+  /** The topic, or pattern of topics, as the broker writes it. */
+  name: string
+  path: SourcePath
+  /** Set when its Source can't Follow it as it's set up: opening it says why. */
+  unfollowable?: true
+}
+
+/** The path of a Topic Subscription, saved or not: it escapes its topic, as queuePathOf does a Queue's name. */
+export const topicPathOf = (topic: string): SourcePath => `${topicsPath}/${encodeURIComponent(topic)}`
+
+/** The Topic Subscription whose path `path` is, whether or not it's saved; undefined for any other path. */
+export const topicOf = (path: SourcePath): string | undefined => nameUnder(topicsPath, path)
 
 /**
  * The path of a Message on the Queue at `queuePath`, telling it from every other in its Source: it isn't in the tree, but
@@ -1039,7 +1065,10 @@ export interface UserProperty {
 
 /** What a Message says beside its payload. Whatever its broker doesn't tell is left out, never made up. */
 export interface MessageProperties {
-  id: string
+  /** Its ID on the broker; left out for one a Topic Subscription caught, which has none. */
+  id?: string
+  /** The topic it was published to; told of one a Topic Subscription caught. */
+  topic?: string
   /** The ID the application gave it, on a broker that gives it one of its own too. */
   applicationMessageId?: string
   /** What the application says it answers or belongs with. */
@@ -1142,16 +1171,48 @@ export interface MessageCopy {
   properties?: MessageProperties
 }
 
-/** One Message on a Queue, as it was when it was Peeked. */
+/**
+ * A Topic Subscription being Followed: the Messages it catches come as FollowEvents with `followId`. The core keeps the
+ * latest of them, to open, until closeTopicList.
+ */
+export interface FollowedTopic {
+  view: 'topic'
+  /** Its path, as topicPathOf gives it. */
+  path: SourcePath
+  /** The topic, or pattern of topics. */
+  name: string
+  /** Names the list of Messages it caught, which following it again adds to. */
+  topicListId: string
+  /** How many of the latest Messages the list keeps. */
+  lastNMessages: number
+  /** Milliseconds since the epoch at which the list was started: it has none from before. */
+  startedAt: number
+  followId: string
+}
+
+/** A Message a Followed Topic Subscription caught, as its list shows it. */
+export interface CaughtMessageSummary extends Omit<MessageSummary, 'id' | 'details'> {
+  /** Polyscope's own name for it, in its list: the broker gives it none. */
+  id: string
+  /** The ID its application gave it, if it did. */
+  applicationMessageId?: string
+  /** The topic it was published to. */
+  topic: string
+  /** Milliseconds since the epoch at which Polyscope got it. */
+  caughtAt: number
+  details: Extract<MessageDetails, { state: 'read' }>
+}
+
+/** One Message, as it was when it was Peeked on its Queue, or caught by a Followed Topic Subscription. */
 export interface OpenedMessage {
   view: 'message'
-  /** Its own path, as messagePathOf gives it. */
+  /** Its own path, as messagePathOf gives it; or under its Topic Subscription's, which others may share. */
   path: SourcePath
-  /** Its ID. */
+  /** Its ID; a caught one's application's ID for it, or without one, its topic. */
   name: string
-  /** Its Queue's path in its Source's tree. */
-  queuePath: SourcePath
-  /** Milliseconds since the epoch at which it was Peeked. */
+  /** Its Queue's path in its Source's tree; left out for a caught one, which can't be read again. */
+  queuePath?: SourcePath
+  /** Milliseconds since the epoch at which it was Peeked, or caught. */
   peekedAt: number
   properties: MessageProperties
   payload: ShownPayload | UnreadablePayload
@@ -1431,6 +1492,8 @@ export type FollowEndReason = 'exited' | 'gone' | 'disconnected' | 'connectionLo
 export type FollowUpdate =
   /** New lines, formatted like the snapshot's (with timestamps if it had them). */
   | { kind: 'lines'; lines: string[] }
+  /** Messages a Followed Topic Subscription caught, oldest first. */
+  | { kind: 'messages'; messages: CaughtMessageSummary[] }
   /** The Log Stream restarted (from a Source Type with restarts); the lines after this are its new run's. */
   | { kind: 'restarted' }
   /** A followed file was cut short; the lines after this are from its start. */
@@ -1641,7 +1704,7 @@ export type CoreErrorCode =
   | 'NOT_SEMP'
   /** A Solace management user who signed in, but may not read the Message VPN; the message is SEMP's. */
   | 'SEMP_ACCESS_REQUIRED'
-  /** Peeking a Solace Queue without a path to Solace's messaging client in Settings. */
+  /** Peeking a Solace Queue, or Following a Topic Subscription, without a path to Solace's messaging client in Settings. */
   | 'SOLACE_CLIENT_REQUIRED'
   /** No `solclientjs` at the path in Settings; the message is the path. */
   | 'SOLACE_CLIENT_NOT_FOUND'
@@ -1653,7 +1716,7 @@ export type CoreErrorCode =
   | 'SOLACE_ACCESS_REQUIRED'
   /** A Solace Source whose Queues the user names, without any. */
   | 'QUEUE_NAMES_REQUIRED'
-  /** Peeking with a Solace Source that has no client username to sign in with. */
+  /** Peeking, or Following a Topic Subscription, with a Solace Source that has no client username to sign in with. */
   | 'SOLACE_MESSAGING_REQUIRED'
   /** A messaging address that isn't one. */
   | 'INVALID_MESSAGING_HOST'
@@ -1671,6 +1734,15 @@ export type CoreErrorCode =
   /** A Queue set to let nothing read its Messages, like an MQ queue with GET(DISABLED). */
   | 'QUEUE_PEEKING_DISABLED'
   | 'NOT_A_QUEUE'
+  | 'NOT_A_TOPIC_SUBSCRIPTION'
+  /** A Topic Subscription the broker can't take; the message says why. */
+  | 'INVALID_TOPIC_SUBSCRIPTION'
+  /** A shared Topic Subscription: joining it would take Messages from the applications sharing it. */
+  | 'TOPIC_SUBSCRIPTION_SHARED'
+  /** A Solace client username that may not subscribe to a topic. */
+  | 'SOLACE_SUBSCRIBE_NOT_PERMITTED'
+  /** A Message a Followed Topic Subscription caught that its list no longer keeps. */
+  | 'CAUGHT_MESSAGE_DROPPED'
   | 'INVALID_MESSAGE_COUNT'
   /** A Message that's no longer on the Queue it was Peeked on: something has taken it, or it expired. */
   | 'MESSAGE_GONE'
@@ -1791,7 +1863,20 @@ export interface CoreApi {
    * can't be followed, NOT_FOLLOWABLE.
    */
   followFile(sourceId: string, path: SourcePath, options?: FileLogOptions): Promise<FollowedFile>
-  /** Holds a Follow's updates back until it's resumed, keeping at most its "Last N lines" of them. Does nothing to a Follow that has ended. */
+  /**
+   * Follows a Topic Subscription of a Message Source, saved on it or not: the Messages published from now on arrive as
+   * FollowEvents with the returned `followId`, until the Follow is stopped, its Source is disconnected or its connection
+   * drops (`connectionLost`). A topic keeps no history. Given the `topicListId` of a list whose Follow is over, it goes on
+   * adding to that list. It leaves nothing on the broker, and takes no Message from an application (ADR 0011): a shared
+   * Topic Subscription, which would, fails with TOPIC_SUBSCRIPTION_SHARED. From a Source Type with no Topic
+   * Subscriptions, NOT_FOLLOWABLE.
+   */
+  followTopic(sourceId: string, path: SourcePath, options?: { topicListId?: string }): Promise<FollowedTopic>
+  /** Opens a Message in a list a Followed Topic Subscription caught, whether or not it's still Followed. Fails with CAUGHT_MESSAGE_DROPPED once the list keeps it no longer. */
+  openCaughtMessage(topicListId: string, messageId: string): Promise<OpenedMessage>
+  /** Lets go of a list of caught Messages, stopping its Follow if it goes on. Nothing happens to one already closed. */
+  closeTopicList(topicListId: string): Promise<void>
+  /** Holds a Follow's updates back until it's resumed, keeping at most its "Last N lines" of them, or as many Messages as its list keeps. Does nothing to a Follow that has ended. */
   pauseFollow(followId: string): Promise<void>
   /** Sends a paused Follow's held updates, then goes on as before. */
   resumeFollow(followId: string): Promise<void>
@@ -1904,6 +1989,9 @@ export const coreMethods: readonly CoreMethod[] = [
   'followLog',
   'openFileLog',
   'followFile',
+  'followTopic',
+  'openCaughtMessage',
+  'closeTopicList',
   'pauseFollow',
   'resumeFollow',
   'stopFollow',

@@ -40,7 +40,7 @@ const request = JSON.parse(document.getElementById('root')!.dataset['polyscope']
 
 const viewerPanelId = 'viewer-panel'
 
-/** A Polyscope viewer tab in VS Code: the desktop app's viewer and toolbars for one Followed file, Log Stream, Large File, Queue or Message. */
+/** A Polyscope viewer tab in VS Code: the desktop app's viewer and toolbars for one Followed file, Log Stream, Large File, Queue, Topic Subscription or Message. */
 function ViewerTab() {
   const { settings } = useSettings()
   const tabs = useTabs({ onSourcesChanged: async () => {} })
@@ -63,6 +63,8 @@ function ViewerTab() {
       setSource(found)
       if (request.kind === 'follow') void tabs.followFile(found, { path, name })
       else if (request.kind === 'queue') void tabs.openQueue(found, { path, name }, { pinned: true })
+      else if (request.kind === 'topic') void tabs.openTopic(found, { path, name }, { pinned: true })
+      else if (request.kind === 'caughtMessage') void tabs.openCaughtMessageIn(found, request.caught!.topicListId, request.caught!.messageId, { path, name })
       else if (request.kind === 'message') {
         const { queuePath, messageId } = messageAt(path)!
         void tabs.openMessageOn(found, queuePath, messageId, { pinned: true })
@@ -112,7 +114,11 @@ function ViewerTab() {
         onOpenAnyway={() => void bridge.open({ ...request, kind: 'file', pinned: true, inEditor: true })}
         // In a tab of its own, or in VS Code's editor, as the extension host decides.
         onOpenMessage={({ file }, messageId, { pinned }) =>
-          void bridge.open({ kind: 'message', sourceId, path: messagePathOf(file.path, messageId), name: shortId(messageId), pinned })
+          void bridge.open(
+            file.view === 'topic'
+              ? { kind: 'caughtMessage', sourceId, path: file.path, name: shortId(file.name), pinned, caught: { topicListId: file.topicListId, messageId } }
+              : { kind: 'message', sourceId, path: messagePathOf(file.path, messageId), name: shortId(messageId), pinned }
+          )
         }
         // Saved as the desktop app saves them, VS Code's notification showing how it goes.
         onSaveCopy={(tab) => void bridge.saveCopy(tab.source.id, tab.file.path)}

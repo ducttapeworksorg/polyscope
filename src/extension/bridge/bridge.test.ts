@@ -2,9 +2,11 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CoreResult, FollowEvent, LargeFile, LargeFileEvent, LargeFileSearchEvent, SourceInfo } from '@shared/core-api'
+import type { CoreResult, FollowEvent, FollowedTopic, LargeFile, LargeFileEvent, LargeFileSearchEvent, SourceInfo } from '@shared/core-api'
+import { topicPathOf } from '@shared/core-api'
 import { MB, type Settings } from '@shared/settings'
 import { createCore, type Core } from '../../main/core/core'
+import { createFakeMessageSource } from '../../main/core/fake-message-source'
 import { serveBridge, type HostShell } from './host'
 import type { ExtensionBridge, OpenRequest, ToWebview } from './protocol'
 import { createWebviewBridge } from './webview'
@@ -335,6 +337,26 @@ describe('a webview the host lets go of', () => {
     expect(lines.map(({ followId }) => followId)).not.toContain(followed.value.followId)
     await expect(core.largeFileStatus(opened.value.largeFileId)).rejects.toMatchObject({ code: 'LARGE_FILE_NOT_OPEN' })
     await core.stopFollow(kept.followId)
+  })
+
+  it('has its Topic Subscriptions stopped, and the Messages they caught let go of', async () => {
+    host.dispose()
+    const broker = createFakeMessageSource({ capabilities: { peek: true, follow: true, queueDepth: true, messageTime: true }, detailsWithPeek: true })
+    core = createCore({ openMessageSource: async () => broker })
+    connect()
+    const { id } = await core.addSource({ type: 'solace', name: 'Orders', host: 'http://solace.test', messageVpn: 'default', user: 'viewer', password: 'passw0rd' })
+    await core.connect(id)
+    const followed = await invoke<FollowedTopic>('followTopic', id, topicPathOf('orders/>'))
+    if (!followed.ok) throw new Error(followed.message)
+    const caught: string[] = []
+    core.onFollowEvent((event) => event.kind === 'messages' && caught.push(...event.messages.map((message) => message.id)))
+    broker.publish('orders/new', 'one')
+    await eventually(() => expect(caught).toHaveLength(1))
+
+    host.dispose()
+
+    await eventually(() => expect(broker.heldForClients()).toEqual([]))
+    await expect(core.openCaughtMessage(followed.value.topicListId, caught[0]!)).rejects.toMatchObject({ code: 'CAUGHT_MESSAGE_DROPPED' })
   })
 
   it('has a Follow it started stopped even when the Follow begins after it’s gone', async () => {

@@ -1,10 +1,8 @@
-import { queueNameOf, queuePathOf, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
+import { queueNameOf, queuePathOf, topicOf, type MessageSummary, type QueueNode, type SourcePath } from '@shared/core-api'
 import { createBrokerHttp, objectOf, type Answer, type BrokerHttpTarget } from './broker-http'
 import { CoreError } from './core-error'
-import { detectPayloadEncoding } from './file-content'
-import { isTextType } from './languages'
-import type { MessageSource, PeekedPage, ReadMessage } from './message-source'
-import { hexPreviewOf, previewOf } from './payload-preview'
+import type { MessageSource, PeekedPage, ReadMessage, TopicFollow } from './message-source'
+import { payloadSummary } from './payload-preview'
 import { createQueueTree, queuePageSize } from './queue-tree'
 import { createSolaceMessaging, type SolaceMessagingTarget, type SolaceRead } from './solace-messaging'
 import type { Solclient } from './solclient'
@@ -18,8 +16,10 @@ export interface SempTarget extends BrokerHttpTarget {
 export interface SolaceTarget {
   /** How it knows its Queues: through SEMP, with their depths, or by the names the user gave. */
   queues: { semp: SempTarget } | { named: string[] }
-  /** How it signs in to Peek them, read in when it does; left out when its settings don't say. */
+  /** How it signs in to Peek them, and to Follow Topic Subscriptions, read in when it does; left out when its settings don't say. */
   messaging?: () => Promise<SolaceMessagingTarget>
+  /** Its saved Topic Subscriptions; none when left out. */
+  topics?: string[]
   /** Solace's client, from where Settings says it is now. */
   client: {
     /** Whether Settings says where it is. */
@@ -33,9 +33,6 @@ export interface SolaceTarget {
  * more than this many have come in ahead of it: it isn't worth browsing a queue of millions to tell.
  */
 const lookAhead = 1_000
-
-/** How much of a payload its preview is made from. */
-const previewedBytes = 4096
 
 /** The Dead-letter Queue of every queue that names no other, the one of the broker's own `#…` queues that's shown. */
 const defaultDeadLetterQueue = '#DEAD_MSG_QUEUE'
@@ -149,26 +146,26 @@ const namedQueues = (names: string[]) => ({
 /** What a Message list shows of a Message. */
 function summaryOf({ properties, bytes, contentType }: SolaceRead): MessageSummary {
   const { id, correlationId, format, time } = properties
-  const start = bytes.subarray(0, previewedBytes)
-  const preview = isTextType(contentType) || detectPayloadEncoding(bytes) ? previewOf(start) : hexPreviewOf(start)
   return {
     id,
     ...(correlationId !== undefined && { correlationId }),
     ...(format !== undefined && { format }),
     ...(time !== undefined && { time }),
-    details: { state: 'read', size: bytes.length, preview }
+    details: payloadSummary(bytes, contentType)
   }
 }
 
 /**
  * A Message Source over a Message VPN: its Queues listed through SEMP, or as the user named them, and Peeked with the copy
- * of Solace's client the user supplied (ADR 0013).
+ * of Solace's client the user supplied (ADR 0013), which Follows its Topic Subscriptions too.
  */
-export function createSolaceMessageSource({ queues, messaging: signIn, client }: SolaceTarget, { pageSize = queuePageSize } = {}) {
+export function createSolaceMessageSource({ queues, messaging: signIn, topics = [], client }: SolaceTarget, { pageSize = queuePageSize } = {}) {
   const listed = 'semp' in queues ? createSempQueues(queues.semp, pageSize) : namedQueues(queues.named)
   const messaging = signIn && createSolaceMessaging(signIn, client.load)
 
-  /** What Peeks its Queues, or fails saying what that would take. */
+  const canSignIn = () => client.isSet() && messaging !== undefined
+
+  /** What Peeks its Queues and Follows its Topic Subscriptions, or fails saying what that would take. */
   const needMessaging = () => {
     if (!client.isSet()) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'Settings names no solclientjs')
     if (!messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'The Source has no messaging address to Peek at')
@@ -184,7 +181,7 @@ export function createSolaceMessageSource({ queues, messaging: signIn, client }:
 
   return {
     get capabilities() {
-      return { peek: client.isSet() && messaging !== undefined, follow: false, queueDepth: 'semp' in queues, messageTime: true }
+      return { peek: canSignIn(), follow: canSignIn(), queueDepth: 'semp' in queues, messageTime: true }
     },
 
     /**
@@ -197,7 +194,7 @@ export function createSolaceMessageSource({ queues, messaging: signIn, client }:
       await needMessaging().signIn()
     },
 
-    listPage: createQueueTree(listed.readQueues, pageSize),
+    listPage: createQueueTree(listed.readQueues, pageSize, () => (canSignIn() || topics.length ? topics : undefined)),
 
     /**
      * A queue browser starts only from a queue's first Message, so a later page is found by going past those before it.
@@ -238,6 +235,12 @@ export function createSolaceMessageSource({ queues, messaging: signIn, client }:
       if (!read) throw new CoreError('MESSAGE_GONE', `No Message ${messageId} on ${name}`)
       const { properties, bytes, contentType } = read
       return { properties, payload: { state: 'read', bytes, ...(contentType !== undefined && { contentType }) } }
+    },
+
+    async followTopic(path, receive): Promise<TopicFollow> {
+      const topic = topicOf(path)
+      if (topic === undefined) throw new CoreError('NOT_A_TOPIC_SUBSCRIPTION', `Not a Topic Subscription: ${path}`)
+      return needMessaging().follow(topic, receive)
     },
 
     close() {
