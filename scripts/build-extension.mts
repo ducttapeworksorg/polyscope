@@ -62,6 +62,9 @@ await build({
   }
 })
 
+// Whether for the tests or to be packaged, before it is.
+execFileSync(process.execPath, [join(root, 'scripts/check-bundles.mts'), join(extensionDir, 'dist')], { stdio: 'inherit' })
+
 if (options.has('--tests')) await build(nodeBundle('tests/extension/suite.ts', join(extensionDir, 'test-dist'), 'suite.js'))
 
 if (options.has('--package')) {

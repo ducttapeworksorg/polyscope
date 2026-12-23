@@ -50,6 +50,7 @@ export function SettingsDialog(props: Props) {
   const [texts, setTexts] = useState(
     () => Object.fromEntries(fields.map(({ key, unit }) => [key, String(settings[key] / unit)])) as Record<NumberSetting, string>
   )
+  const [solclientjsPath, setSolclientjsPath] = useState(settings.solclientjsPath)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [diagnostics, setDiagnostics] = useState<'copied' | 'failed' | null>(null)
@@ -59,6 +60,7 @@ export function SettingsDialog(props: Props) {
   const edited: Settings = {
     ...settings,
     theme,
+    solclientjsPath,
     ...(Object.fromEntries(fields.map(({ key, unit }) => [key, parseWhole(texts[key]) * unit])) as Record<NumberSetting, number>)
   }
   const problems = settingProblems(edited)
@@ -67,6 +69,11 @@ export function SettingsDialog(props: Props) {
   const pickTheme = (next: Theme) => {
     setTheme(next)
     onPreviewTheme(next)
+  }
+
+  const browseForSolclientjs = async () => {
+    const picked = await window.polyscope.pickFolder()
+    if (picked) setSolclientjsPath(picked)
   }
 
   const submit = async (event: FormEvent) => {
@@ -154,6 +161,28 @@ export function SettingsDialog(props: Props) {
             <fieldset className="settings-section">
               <legend className="settings-section__title">{t('settings.messages')}</legend>
               {fields.filter((f) => f.section === 'messages').map(numberField)}
+              <div className="field">
+                <label className="field__label" htmlFor="setting-solclientjs">
+                  {t('settings.solclientjsPath')}
+                </label>
+                <div className="field__row">
+                  <input
+                    id="setting-solclientjs"
+                    className="field__input field__input--path"
+                    value={solclientjsPath}
+                    onChange={(e) => setSolclientjsPath(e.target.value)}
+                    aria-invalid={problems.solclientjsPath ? true : undefined}
+                    aria-describedby="setting-solclientjs-note"
+                    spellCheck={false}
+                  />
+                  <button type="button" className="button button--quiet" onClick={browseForSolclientjs}>
+                    {t('network.browse')}
+                  </button>
+                </div>
+                <span id="setting-solclientjs-note" className={problems.solclientjsPath ? 'field__problem' : 'field__hint'}>
+                  {problems.solclientjsPath ? t(`settings.problem.${problems.solclientjsPath}`) : t('settings.solclientjsPath.hint')}
+                </span>
+              </div>
             </fieldset>
           </div>
 

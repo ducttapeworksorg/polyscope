@@ -2,6 +2,7 @@ import { messagePreviewLength, queueNameOf, queuePathOf, type MessageDetails, ty
 import { createBrokerHttp, objectOf, type Answer, type BrokerHttpTarget, type BrokerRequest } from './broker-http'
 import { CoreError } from './core-error'
 import type { MessageSource, PeekedPage, ReadMessage } from './message-source'
+import { previewOf } from './payload-preview'
 import { createQueueTree, queuePageSize } from './queue-tree'
 
 /** How many Messages are read at once to tell their details: mqweb gives one a request. */
@@ -74,14 +75,6 @@ function peekError(status: number, error: MqwebError | undefined, target: IbmMqT
   if (error?.msgId === 'MQWB0312E') return new CoreError('QUEUE_NOT_PEEKABLE', message)
   if (error?.msgId === 'MQWB0037E') return new CoreError('NOT_FOUND', message)
   return answerError(status, error, target)
-}
-
-/** The start of a payload on one line, without control characters, cut short to fit a preview. */
-function previewOf(payload: Buffer) {
-  // A character cut off at the end of what was read is left out.
-  const line = new TextDecoder().decode(payload, { stream: true }).replace(/[\s\p{Cc}]+/gu, ' ').trim()
-  const characters = Array.from(line)
-  return characters.length > messagePreviewLength ? `${characters.slice(0, messagePreviewLength - 1).join('')}…` : line
 }
 
 /**

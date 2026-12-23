@@ -1060,6 +1060,7 @@ describe('settings', () => {
     cacheSizeCap: 2048 * MB,
     defaultLastNLines: 10_000,
     defaultFirstNMessages: 100,
+    solclientjsPath: '',
     theme: 'dark',
     showTreeDetails: true,
     showMinimap: true,

@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import * as vscode from 'vscode'
-import { cloudWatchSegment, messagePathOf, queuePathOf, type FollowEvent, type HostKey, type SourceInfo } from '@shared/core-api'
+import { cloudWatchSegment, messagePathOf, queuePathOf, type FollowEvent, type HostKey, type NewSource, type SourceInfo } from '@shared/core-api'
 import { MB } from '@shared/settings'
 import { hasTestAccount, seedPrefix as seedBlobs, takesTokens, testAzureBlobSource, testEndpoint, testSasUrl } from '../../src/main/core/azure-blob-test-store'
 import { managedIdentity } from '../../src/main/core/azure-test-identity'
@@ -18,6 +18,7 @@ import { execInPod } from '../../src/main/core/kubernetes-exec'
 import { startTestApiServer } from '../../src/main/core/kubernetes-test-api-server'
 import { standInJournal } from '../../src/main/core/journal-test-host'
 import { isMqRead, startTestMqweb, type TestMqweb } from '../../src/main/core/mqweb-test-server'
+import { installTestSolclient, testClientUser } from '../../src/main/core/solclient-test-package'
 import {
   hasTestCluster,
   podsNamed,
@@ -1190,6 +1191,37 @@ const firstRun: [string, () => Promise<void>][] = [
         await eventually(() => activeViewerTab('ORDERS.IN'))
         await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
       })
+    }
+  ],
+  [
+    'a Solace Source Peeks the Queues it names with the solclientjs Settings points at, loaded by the built extension',
+    async () => {
+      const { core, open, secrets } = await extension()
+      const folder = await mkdtemp(join(tmpdir(), 'polyscope-solclient-'))
+      const solclient = await installTestSolclient(folder, { queues: [{ name: 'orders.in', messages: [{ id: 'order-1', payload: 'one' }, { id: 'order-2', payload: Uint8Array.of(0, 255) }] }] })
+      const settings = { type: 'solace', name: 'Orders', host: '', messageVpn: 'default', queueList: 'named', queueNames: ['orders.in'], messaging: { host: 'tcp://solace.test:55555', ...testClientUser } } satisfies NewSource
+      try {
+        await assert.rejects(core.addSource(settings), /SEMP login/)
+        await core.updateSettings({ solclientjsPath: folder })
+        const source = await core.addSource(settings)
+        try {
+          assert.equal(await secrets.get(source.id, 'messagingPassword'), testClientUser.password)
+          await core.connect(source.id)
+          const path = 'queues/orders.in'
+          assert.equal((await core.peekQueue(source.id, path)).messages.length, 2)
+          assert.equal((await core.openMessage(source.id, path, 'order-2')).payload.state, 'hex')
+          await open({ kind: 'queue', path, name: 'orders.in', pinned: true, sourceId: source.id })
+          await eventually(() => activeViewerTab('orders.in'))
+          await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+          assert.deepEqual(solclient.taken(), [])
+        } finally {
+          await core.deleteSource(source.id)
+          assert.equal(await secrets.get(source.id, 'messagingPassword'), undefined)
+        }
+      } finally {
+        await core.updateSettings({ solclientjsPath: '' })
+        await rm(folder, { recursive: true, force: true })
+      }
     }
   ],
   [

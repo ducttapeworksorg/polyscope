@@ -12,6 +12,7 @@ import type {
   CoreApi,
   CoreEvents,
   DockerLogsSourceInfo,
+  BrokerAuth,
   EntryNode,
   FoldedNode,
   Environment,
@@ -39,6 +40,7 @@ import type {
   NewEnvironment,
   NewIbmMqSource,
   NewS3Source,
+  NewSolaceMessaging,
   NewSolaceSource,
   NewSource,
   NewSshFilesSource,
@@ -49,6 +51,7 @@ import type {
   MessageCopy,
   MessageProperties,
   S3SourceInfo,
+  SolaceQueueList,
   SolaceSourceInfo,
   SourceInfo,
   SourcePath,
@@ -109,9 +112,11 @@ import { currentRunOf, type LogReadOptions, type LogSource, type LogStreamInfo }
 import type { MessageSource } from './message-source'
 import { readCaBundle } from './network-agents'
 import { prettyPrint } from './pretty-print'
-import { createRegistryStore, emptyRegistry, type SavedSource } from './registry-store'
+import { createRegistryStore, emptyRegistry, type SavedSolaceMessaging, type SavedSource } from './registry-store'
 import { createS3FileSource, type S3Target } from './s3-file-source'
 import { createSolaceMessageSource } from './solace-message-source'
+import type { SolaceMessagingTarget } from './solace-messaging'
+import { loadSolclient } from './solclient'
 import { isMessageCopy, saveCopy as startSaveCopy, saveHeldCopy, type SavingCopy } from './save-copy'
 import { createSecretStore, type SecretStore } from './secret-store'
 import { createSettingsStore } from './settings-store'
@@ -185,10 +190,12 @@ function withDefaults(saved: SavedSource): SavedSource {
     case 'systemdJournal':
       // Before hosts over SSH, every systemd Journal Source read this machine's journal.
       return { ...source, host: source.host ?? '', user: source.user ?? '', auth: source.auth ?? 'agent', keyFile: source.keyFile ?? '' }
+    case 'solace':
+      // Before Peeking, every Solace Source listed its Queues through SEMP, and did no more.
+      return { ...source, queueList: source.queueList ?? 'semp', queueNames: source.queueNames ?? [] }
     case 'kubernetesFiles':
     case 'kubernetesLogs':
     case 'ibmMq':
-    case 'solace':
       return source
   }
 }
@@ -208,13 +215,21 @@ type Target =
   | Omit<CloudWatchLogsSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'secretKeySet'>
   | Pick<SystemdJournalSourceInfo, 'type' | 'target' | 'host' | 'user' | 'port' | 'auth' | 'keyFile'>
   | Omit<IbmMqSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet'>
-  | Omit<SolaceSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet'>
+  | (Omit<SolaceSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'firstNMessages' | 'passwordSet' | 'passphraseSet' | 'messaging'> & {
+      messaging?: SavedSolaceMessaging
+    })
 
 type S3Settings = Extract<Target, { type: 's3' }>
 type CloudWatchSettings = Extract<Target, { type: 'cloudwatchLogs' }>
 type AzureBlobSettings = Extract<Target, { type: 'azureBlob' }>
 type IbmMqSettings = Extract<Target, { type: 'ibmMq' }>
 type SolaceSettings = Extract<Target, { type: 'solace' }>
+
+/** The secrets a Source signs in with: the one its settings have a use for, and a Solace Source's client username's, or its certificate's. */
+interface SignInSecrets {
+  main?: string
+  messaging?: string
+}
 
 /** Whether a Source is on AWS, signing in as an S3 Source does. */
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
@@ -252,18 +267,34 @@ const brokerWho = { ibmMq: 'An IBM MQ Source', solace: 'A Solace Source' } as co
  * Logs Source's, for an ssh:// host, or a systemd Journal Source's, on a host over SSH) key file passphrase or password, a
  * Message Source's password or client certificate's passphrase.
  */
-function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: string }) {
+function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: string; queueList?: SolaceQueueList }) {
   if (settings.type === 's3' || settings.type === 'cloudwatchLogs') return (settings.auth ?? defaultAwsAuth(settings.type)) === 'keys' ? 'secretKey' : undefined
   if (settings.type === 'azureBlob') {
     const auth = settings.auth ?? 'connectionString'
     return auth === 'azureCli' ? undefined : auth
   }
+  // Nothing signs in to SEMP for Queues the user names.
+  if (settings.queueList === 'named') return undefined
   if (isMessageSourceType(settings.type)) return settings.auth === 'certificate' ? 'passphrase' : 'password'
   if (settings.type === 'systemdJournal' && settings.target !== 'ssh') return undefined
   if (settings.type !== 'sshFiles' && settings.type !== 'dockerLogs' && settings.type !== 'systemdJournal') return undefined
   const auth = settings.auth ?? (settings.type === 'sshFiles' ? 'keyFile' : 'agent')
   return auth === 'keyFile' ? 'passphrase' : auth === 'password' ? 'password' : undefined
 }
+
+/** The name the secret a Solace Source Peeks with is stored under, if it Peeks. */
+function messagingSecretNameOf(settings: { type: SourceTypeId; messaging?: { auth?: BrokerAuth } }) {
+  if (settings.type !== 'solace' || !settings.messaging) return undefined
+  return settings.messaging.auth === 'certificate' ? 'messagingPassphrase' : 'messagingPassword'
+}
+
+/** The name each of a Source's secrets is stored under, for those its settings have a use for. */
+const secretNamesOf = (settings: Parameters<typeof secretNameOf>[0] & Parameters<typeof messagingSecretNameOf>[0]) => ({
+  main: secretNameOf(settings),
+  messaging: messagingSecretNameOf(settings)
+})
+
+const secretKinds = ['main', 'messaging'] as const satisfies (keyof SignInSecrets)[]
 
 const isBlank = (value: string | undefined) => !value?.trim()
 
@@ -471,27 +502,25 @@ function brokerHostOf(input: NewIbmMqSource | NewSolaceSource, server: string, a
   return `${origin}${pathname.replace(apiPath, '').replace(/\/+$/, '')}`
 }
 
-/**
- * How a Message Source signs in to its broker and what it trusts, checked and trimmed: only what the chosen way of signing
- * in uses is kept, as for a Source on AWS.
- */
-function brokerSignInOf(input: NewIbmMqSource | NewSolaceSource) {
-  const who = brokerWho[input.type]
+/** Who signs in to a broker, as a Message Source's settings say, checked and trimmed: only what the chosen way of signing in uses is kept. */
+function brokerUserOf(input: Pick<NewSolaceMessaging, 'auth' | 'user' | 'certFile' | 'keyFile'>, who: string) {
   const auth = input.auth ?? 'password'
   const user = auth === 'password' ? (input.user?.trim() ?? '') : ''
   if (auth === 'password' && !user) throw new CoreError('USERNAME_REQUIRED', `${who} signing in with a password needs a user`)
   const certFile = auth === 'certificate' ? (input.certFile?.trim() ?? '') : ''
   if (auth === 'certificate' && !certFile) throw new CoreError('CERTIFICATE_REQUIRED', `${who} signing in with a certificate needs its file`)
-  return {
-    auth,
-    user,
-    certFile,
-    keyFile: auth === 'certificate' ? (input.keyFile?.trim() ?? '') : '',
-    verifyTls: input.verifyTls ?? true,
-    caBundlePath: input.caBundlePath?.trim() ?? '',
-    proxyUrl: normaliseUrl(input.proxyUrl ?? '', 'http', 'INVALID_PROXY')
-  }
+  return { auth, user, certFile, keyFile: auth === 'certificate' ? (input.keyFile?.trim() ?? '') : '' }
 }
+
+/** What a Message Source trusts, and its proxy, checked and trimmed. */
+const brokerNetworkOf = (input: NewIbmMqSource | NewSolaceSource) => ({
+  verifyTls: input.verifyTls ?? true,
+  caBundlePath: input.caBundlePath?.trim() ?? '',
+  proxyUrl: normaliseUrl(input.proxyUrl ?? '', 'http', 'INVALID_PROXY')
+})
+
+/** How a Message Source signs in to its broker's management API and what it trusts, checked and trimmed. */
+const brokerSignInOf = (input: NewIbmMqSource | NewSolaceSource) => ({ ...brokerUserOf(input, brokerWho[input.type]), ...brokerNetworkOf(input) })
 
 /** An IBM MQ Source's settings, checked and trimmed. */
 function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
@@ -501,12 +530,36 @@ function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
   return { type: 'ibmMq', host, queueManager, ...brokerSignInOf(input) }
 }
 
+/** The port a broker serves messaging on, by the scheme of its address, unless it's been changed. */
+const messagingPorts: Record<string, string> = { 'tcp:': '55555', 'tcps:': '55443', 'ws:': '80', 'wss:': '443', 'http:': '80', 'https:': '443' }
+
+/** Where a Solace broker serves messaging, checked, as a URL with its scheme and port and nothing after them. */
+function messagingHostOf(input: string) {
+  const address = input.trim()
+  if (!address) throw new CoreError('HOST_REQUIRED', 'Peeking takes the broker’s messaging address')
+  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `tcps://${address}`
+  const parsed = URL.canParse(url) ? new URL(url) : null
+  const port = parsed && messagingPorts[parsed.protocol]
+  if (!parsed?.hostname || !port) throw new CoreError('INVALID_MESSAGING_HOST', `Not a messaging address: ${input}`)
+  // URL leaves out the port when it's its scheme's own.
+  return `${parsed.protocol}//${parsed.hostname}:${parsed.port || port}`
+}
+
 /** A Solace Source's settings, checked and trimmed. */
 function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
-  const host = brokerHostOf(input, 'broker’s SEMP', /\/SEMP(\/.*)?$/i)
+  const queueList = input.queueList ?? 'semp'
+  const named = queueList === 'named'
+  const host = named ? '' : brokerHostOf(input, 'broker’s SEMP', /\/SEMP(\/.*)?$/i)
   const messageVpn = input.messageVpn?.trim() ?? ''
   if (!messageVpn) throw new CoreError('MESSAGE_VPN_REQUIRED', 'A Solace Source needs a Message VPN')
-  return { type: 'solace', host, messageVpn, ...brokerSignInOf(input) }
+  const queueNames = named ? [...new Set((input.queueNames ?? []).map((name) => name.trim()).filter(Boolean))] : []
+  if (named && !queueNames.length) throw new CoreError('QUEUE_NAMES_REQUIRED', 'A Solace Source with no SEMP login needs the names of its Queues')
+  const signIn = named ? { auth: 'password' as const, user: '', certFile: '', keyFile: '', ...brokerNetworkOf(input) } : brokerSignInOf(input)
+  // Left blank, it only lists its Queues; half filled in, it's missing something.
+  const peeks = named || [input.messaging?.host, input.messaging?.user, input.messaging?.certFile].some((typed) => !isBlank(typed))
+  if (named && !input.messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'A Solace Source with no SEMP login needs a client username')
+  const messaging = input.messaging && peeks && { host: messagingHostOf(input.messaging.host ?? ''), ...brokerUserOf(input.messaging, 'A Solace Source Peeking') }
+  return { type: 'solace', host, messageVpn, queueList, queueNames, ...signIn, ...(messaging && { messaging }) }
 }
 
 /** A key prefix as a Source is rooted at it: no leading or trailing '/', blank for everything. */
@@ -584,6 +637,21 @@ async function brokerTargetReadIn(settings: IbmMqSettings | SolaceSettings, secr
     return { user, password: secret }
   }
   return { host, signIn: await signInWith(), verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
+}
+
+/** What Peeking a Solace Source's Queues takes: its settings, with the password or passphrase, and CA bundle, read in, and its certificate checked. */
+async function solaceMessagingReadIn({ messageVpn, verifyTls, ...settings }: SolaceSettings, messaging: SavedSolaceMessaging, secret?: string): Promise<SolaceMessagingTarget> {
+  const { host, auth, user, certFile, keyFile } = messaging
+  const signInWith = async (): Promise<SolaceMessagingTarget['signIn']> => {
+    if (auth === 'password') {
+      if (secret === undefined) throw new CoreError('PASSWORD_REQUIRED', 'No password is stored for this Source’s client username')
+      return { user, password: secret }
+    }
+    // Solace's client reads the files itself, and says little of what's wrong with them.
+    const certificate = await readClientCertificate({ certFile, keyFile, ...(secret !== undefined && { passphrase: secret }) })
+    return { certFile, keyFile, pkcs12: 'pfx' in certificate, ...(certificate.passphrase !== undefined && { passphrase: certificate.passphrase }) }
+  }
+  return { host, messageVpn, signIn: await signInWith(), verifyTls, ...(await caBundleOf(settings)) }
 }
 
 /**
@@ -797,6 +865,18 @@ export function createCore(options: CoreOptions = {}): Core {
     if (isAwsSource(source)) return { ...source, secretKeySet: (await secrets.get(source.id, 'secretKey')) !== undefined }
     const stored = async (name: string) => secretNameOf(source) === name && (await secrets.get(source.id, name)) !== undefined
     if (source.type === 'azureBlob') return { ...source, connectionStringSet: await stored('connectionString'), sasSet: await stored('sas') }
+    if (source.type === 'solace') {
+      const { messaging, ...rest } = source
+      const messagingStored = async (name: string) => messagingSecretNameOf(source) === name && (await secrets.get(source.id, name)) !== undefined
+      return {
+        ...rest,
+        passphraseSet: await stored('passphrase'),
+        passwordSet: await stored('password'),
+        ...(messaging && {
+          messaging: { ...messaging, passphraseSet: await messagingStored('messagingPassphrase'), passwordSet: await messagingStored('messagingPassword') }
+        })
+      }
+    }
     if (keepsPassphraseOrPassword(source)) {
       return { ...source, passphraseSet: await stored('passphrase'), passwordSet: await stored('password') }
     }
@@ -1147,10 +1227,16 @@ export function createCore(options: CoreOptions = {}): Core {
     ...(failure.hostKey && { hostKey: failure.hostKey })
   })
 
-  /** The secret a Source signs in with, if it has one: an S3 secret key, or an SSH key file's passphrase or password. */
-  const storedSecretOf = async (source: SavedSource) => {
-    const secretName = secretNameOf(source)
-    return secretName === undefined ? undefined : secrets.get(source.id, secretName)
+  /** The secrets a Source signs in with, those it has: an S3 secret key, an SSH key file's passphrase or password, a broker's… */
+  const storedSecretsOf = async (source: SavedSource): Promise<SignInSecrets> => {
+    const names = secretNamesOf(source)
+    const found: SignInSecrets = {}
+    for (const kind of secretKinds) {
+      const name = names[kind]
+      const secret = name === undefined ? undefined : await secrets.get(source.id, name)
+      if (secret !== undefined) found[kind] = secret
+    }
+    return found
   }
 
   /**
@@ -1162,7 +1248,7 @@ export function createCore(options: CoreOptions = {}): Core {
     const replaced = () => new CoreError('SOURCE_DISCONNECTED', `${source.name} was disconnected or reconnected while connecting again`)
     let opened: Awaited<ReturnType<typeof open>>
     try {
-      opened = await open(source, await storedSecretOf(source))
+      opened = await open(source, await storedSecretsOf(source))
     } catch (error) {
       if (connections.get(source.id) !== dropped) throw replaced()
       const failure = asCoreError(error)
@@ -1436,13 +1522,24 @@ export function createCore(options: CoreOptions = {}): Core {
     return messageSource
   }
 
-  /** Opens a Message Source's broker. */
-  const reachBroker = async (target: IbmMqSettings | SolaceSettings, secret?: string): Promise<MessageSource> => {
+  /** Solace's client, from where Settings says it is at the time. */
+  const solaceClient = {
+    isSet: () => !isBlank(settings.solclientjsPath),
+    load: () => loadSolclient(settings.solclientjsPath.trim())
+  }
+
+  /** Opens a Message Source's broker; `testing` it checks all its settings, even those it's of some use without. */
+  const reachBroker = async (target: IbmMqSettings | SolaceSettings, secret: SignInSecrets, testing: boolean): Promise<MessageSource> => {
     if (options.openMessageSource) return options.openMessageSource()
-    const reached = await brokerTargetReadIn(target, secret)
-    if (target.type === 'solace') return closedUnless(createSolaceMessageSource({ ...reached, messageVpn: target.messageVpn }), (solace) => solace.checkAccess())
+    if (target.type === 'solace') {
+      await settingsLoaded
+      const { queueList, queueNames, messageVpn, messaging } = target
+      const queues = queueList === 'named' ? { named: queueNames } : { semp: { ...(await brokerTargetReadIn(target, secret.main)), messageVpn } }
+      const signIn = messaging && (() => solaceMessagingReadIn(target, messaging, secret.messaging))
+      return closedUnless(createSolaceMessageSource({ queues, ...(signIn && { messaging: signIn }), client: solaceClient }), (solace) => solace.checkAccess({ whole: testing }))
+    }
     // Listing its Queues is all that shows a queue manager is there, and that signing in gave a role to.
-    return closedUnless(createIbmMqMessageSource({ ...reached, queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
+    return closedUnless(createIbmMqMessageSource({ ...(await brokerTargetReadIn(target, secret.main)), queueManager: target.queueManager }), (mq) => mq.listPage(queuesPath))
   }
 
   /**
@@ -1451,7 +1548,8 @@ export function createCore(options: CoreOptions = {}): Core {
    * an SSH Files Source with an encrypted key file needs its passphrase; S3 and Azure Blob Storage Sources prove they can
    * sign in by listing.
    */
-  const open = async (target: Target, secret?: string) => {
+  const open = async (target: Target, signIn: SignInSecrets = {}, { testing = false } = {}) => {
+    const secret = signIn.main
     let backend: Backend
     let serverVersion: string | undefined
     if (target.type === 'local') backend = { kind: 'files', fileSource: await reachLocal(target) }
@@ -1465,7 +1563,7 @@ export function createCore(options: CoreOptions = {}): Core {
       serverVersion = engine.version
     } else if (target.type === 'cloudwatchLogs') backend = { kind: 'logs', logSource: createCloudWatchLogSource(await cloudWatchTargetReadIn(target, secret)) }
     else if (target.type === 'systemdJournal') backend = { kind: 'logs', logSource: await reachJournal(target, secret) }
-    else if (isMessageSource(target)) backend = { kind: 'messages', messageSource: await reachBroker(target, secret) }
+    else if (isMessageSource(target)) backend = { kind: 'messages', messageSource: await reachBroker(target, signIn, testing) }
     else backend = { kind: 'logs', logSource: await reachKubernetes(target) }
     try {
       return { backend, nodes: await listBackend(backend, ''), ...(serverVersion !== undefined && { serverVersion }) }
@@ -1498,24 +1596,48 @@ export function createCore(options: CoreOptions = {}): Core {
     return sourceId === undefined ? undefined : secrets.get(sourceId, name)
   }
 
+  /** As secretFor, the secret a Solace Source Peeks with. */
+  const messagingSecretFor = async (input: NewSource, sourceId?: string) => {
+    const name = messagingSecretNameOf(input)
+    if (name === undefined || input.type !== 'solace') return undefined
+    const typed = name === 'messagingPassword' ? input.messaging?.password : input.messaging?.passphrase
+    if (!isBlank(typed)) return typed
+    return sourceId === undefined ? undefined : secrets.get(sourceId, name)
+  }
+
+  /** Every secret `input` signs in with, typed or stored. */
+  const secretsFor = async (input: NewSource, sourceId?: string): Promise<SignInSecrets> => {
+    const [main, messaging] = await Promise.all([secretFor(input, sourceId), messagingSecretFor(input, sourceId)])
+    return { ...(main !== undefined && { main }), ...(messaging !== undefined && { messaging }) }
+  }
+
+  /** Fails for a Solace Source that could do nothing: no SEMP login to list Queues with, nor Solace's client to Peek them with. */
+  const checkSolaceIsOfUse = async (input: NewSource) => {
+    await settingsLoaded
+    if (input.type === 'solace' && input.queueList === 'named' && !solaceClient.isSet()) {
+      throw new CoreError('SOLACE_ACCESS_REQUIRED', 'A Solace Source needs a SEMP login, or solclientjs in Settings')
+    }
+  }
+
   /**
-   * Checks new or edited settings and returns them normalised, without an id, along with a secret typed in
+   * Checks new or edited settings and returns them normalised, without an id, along with the secrets typed in
    * them. `editing` is the id of the Source they replace, whose stored secret can stay.
    */
-  const validate = async (input: NewSource, editing?: string): Promise<{ saved: Omit<SavedSource, 'id'>; secret?: string }> => {
+  const validate = async (input: NewSource, editing?: string): Promise<{ saved: Omit<SavedSource, 'id'>; typed: SignInSecrets }> => {
     const name = input.name.trim()
     if (!name) throw new CoreError('NAME_REQUIRED', 'A Source needs a name')
     const { environmentId } = input
     if (environmentId !== undefined) environmentFor(environmentId)
     const label = environmentId !== undefined && { environmentId }
+    await checkSolaceIsOfUse(input)
     const target = targetOf(input)
     if (target.type === 'local') {
       await reachLocal(target)
-      return { saved: { ...target, name, ...label } }
+      return { saved: { ...target, name, ...label }, typed: {} }
     }
     // Nor is a cluster or an engine: it may be away, or its context not in the kubeconfig yet. This machine's journal holds no secret.
     if (target.type === 'kubernetesLogs' || target.type === 'kubernetesFiles' || (target.type === 'systemdJournal' && target.target === 'thisMachine')) {
-      return { saved: { ...target, name, ...label } }
+      return { saved: { ...target, name, ...label }, typed: {} }
     }
     // A Source on AWS, an SSH Files, a Docker Logs, a systemd Journal or a Message Source isn't reached until it's
     // connected: it may be saved while its server, its engine's ssh:// host, or its host, is away.
@@ -1537,12 +1659,15 @@ export function createCore(options: CoreOptions = {}): Core {
     }
     const withPassword =
       overSsh?.server.auth === 'password' ? overSsh.who
-      : isMessageSource(target) && target.auth === 'password' ? brokerWho[target.type]
+      : isMessageSource(target) && secretNameOf(target) === 'password' ? brokerWho[target.type]
       : undefined
     if (withPassword && typed === undefined && (await secretFor(input, editing)) === undefined) {
       throw new CoreError('PASSWORD_REQUIRED', `${withPassword} signing in with a password needs one`)
     }
-    return { saved: { ...target, name, ...label }, ...(typed !== undefined && { secret: typed }) }
+    if (messagingSecretNameOf(target) === 'messagingPassword' && (await messagingSecretFor(input, editing)) === undefined) {
+      throw new CoreError('PASSWORD_REQUIRED', 'A Solace Source Peeking with a client username needs its password')
+    }
+    return { saved: { ...target, name, ...label }, typed: await secretsFor(input) }
   }
 
   /**
@@ -1592,11 +1717,14 @@ export function createCore(options: CoreOptions = {}): Core {
 
     async addSource(input) {
       await loaded
-      const { saved, secret } = await validate(input)
+      const { saved, typed } = await validate(input)
       const source = { id: randomUUID(), ...saved } as SavedSource
-      const secretName = secretNameOf(source)
-      if (secret !== undefined && secretName !== undefined) await secrets.set(source.id, secretName, secret)
+      const names = secretNamesOf(source)
       try {
+        for (const kind of secretKinds) {
+          const [name, secret] = [names[kind], typed[kind]]
+          if (name !== undefined && secret !== undefined) await secrets.set(source.id, name, secret)
+        }
         await commit(() => sources.push(source))
       } catch (error) {
         await secrets.remove(source.id)
@@ -1608,7 +1736,7 @@ export function createCore(options: CoreOptions = {}): Core {
     async editSource(sourceId, input) {
       await loaded
       sourceFor(sourceId) // an unknown Source is reported before any invalid settings
-      const { saved, secret } = await validate(input, sourceId)
+      const { saved, typed } = await validate(input, sourceId)
       const before = sourceFor(sourceId)
       // What the user picked in its log views and Message lists isn't among the settings edited, so it stays.
       const remembered = {
@@ -1616,25 +1744,28 @@ export function createCore(options: CoreOptions = {}): Core {
         ...(before.firstNMessages !== undefined && { firstNMessages: before.firstNMessages })
       }
       const source = { id: sourceId, ...saved, ...remembered } as SavedSource
-      const secretName = secretNameOf(source)
-      const written = secret !== undefined ? secretName : undefined
-      const previous = written === undefined ? undefined : await secrets.get(sourceId, written)
-      if (written !== undefined) await secrets.set(sourceId, written, secret!)
+      const [names, namesBefore] = [secretNamesOf(source), secretNamesOf(before)]
+      // What each secret typed replaces, to put back if the Source can't be saved.
+      const replaced: { name: string; previous: string | undefined }[] = []
       try {
+        for (const kind of secretKinds) {
+          const [name, secret] = [names[kind], typed[kind]]
+          if (name === undefined || secret === undefined) continue
+          replaced.push({ name, previous: await secrets.get(sourceId, name) })
+          await secrets.set(sourceId, name, secret)
+        }
         await commit(() => (sources[sources.indexOf(before)] = source))
       } catch (error) {
-        // A Source has one secret at most, so forgetting its secrets forgets just the one written here.
-        if (written !== undefined && previous !== undefined) await secrets.set(sourceId, written, previous)
-        else if (written !== undefined) await secrets.remove(sourceId)
+        for (const { name, previous } of replaced) await (previous === undefined ? secrets.remove(sourceId, name) : secrets.set(sourceId, name, previous))
         throw error
       }
-      // A Source with no use for the secret it had (say, signing in another way now) forgets it; one just typed stays.
-      if (secretName !== secretNameOf(before)) {
-        await secrets.remove(sourceId)
-        if (written !== undefined) await secrets.set(sourceId, written, secret!)
+      // A Source with no use for a secret it had (say, signing in another way now) forgets it.
+      for (const kind of secretKinds) {
+        const had = namesBefore[kind]
+        if (had !== undefined && had !== names[kind]) await secrets.remove(sourceId, had)
       }
       // A new name keeps the connection; anything else, a new secret included, needs connecting afresh.
-      if (!sameTarget(before, source) || written !== undefined) dropConnection(sourceId)
+      if (!sameTarget(before, source) || replaced.length) dropConnection(sourceId)
       return handOut(source)
     },
 
@@ -1753,7 +1884,7 @@ export function createCore(options: CoreOptions = {}): Core {
       }
       let opened: Awaited<ReturnType<typeof open>>
       try {
-        opened = await open(source, await storedSecretOf(source))
+        opened = await open(source, await storedSecretsOf(source))
       } catch (error) {
         const failure = asCoreError(error)
         settle(failedWith(failure))
@@ -1771,7 +1902,8 @@ export function createCore(options: CoreOptions = {}): Core {
 
     async testConnection(input, sourceId) {
       await loaded
-      const { backend, serverVersion } = await open(targetOf(input), await secretFor(input, sourceId))
+      await checkSolaceIsOfUse(input)
+      const { backend, serverVersion } = await open(targetOf(input), await secretsFor(input, sourceId), { testing: true })
       closeBackend(backend)
       return serverVersion === undefined ? {} : { serverVersion }
     },
@@ -2103,6 +2235,9 @@ export function createCore(options: CoreOptions = {}): Core {
           const described = problems.map(([key, problem]) => `${key} (${problem})`).join(', ')
           throw new CoreError('INVALID_SETTINGS', `Invalid settings: ${described}`)
         }
+        next.solclientjsPath = next.solclientjsPath.trim()
+        // A wrong path is said while it's being set, not when a Queue is next opened.
+        if (next.solclientjsPath && next.solclientjsPath !== settings.solclientjsPath) await loadSolclient(next.solclientjsPath)
         await settingsStore?.save(next)
         settings = next
         for (const listener of settingsListeners) listener({ ...next })

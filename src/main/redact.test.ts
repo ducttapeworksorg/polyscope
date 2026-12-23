@@ -124,6 +124,14 @@ describe('redact', () => {
     expect(redact(`the client certificate's ${key} failed`)).toBe("the client certificate's [redacted private key] failed")
   })
 
+  it('removes the client password and passphrase a Solace Source Peeks with', () => {
+    expect(redact('{"type":"solace","messaging":{"host":"tcps://solace.internal:55443","user":"reader","password":"hunter2","passphrase":"open sesame"}}')).toBe(
+      '{"type":"solace","messaging":{"host":"tcps://solace.internal:55443","user":"reader","password":"[redacted]","passphrase":"[redacted]"}}'
+    )
+    expect(redact('messagingPassword=hunter2 messagingPassphrase: "open sesame" sslPfxPassword=hunter2')).toBe('messagingPassword=[redacted] messagingPassphrase: "[redacted]" sslPfxPassword=[redacted]')
+    expect(redact('tcps://reader:hunter2@solace.internal:55443 failed')).toBe('tcps://[redacted]@solace.internal:55443 failed')
+  })
+
   it('removes a Solace Source’s SEMP password and passphrase, and what it signs in to SEMP with', () => {
     expect(redact('{"type":"solace","host":"https://solace.internal:1943","messageVpn":"orders","user":"viewer","password":"hunter2","passphrase":"open sesame"}')).toBe(
       '{"type":"solace","host":"https://solace.internal:1943","messageVpn":"orders","user":"viewer","password":"[redacted]","passphrase":"[redacted]"}'

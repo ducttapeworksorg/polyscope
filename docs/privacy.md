@@ -13,7 +13,7 @@ Only:
 - for a Docker Logs Source, the Docker engine its context reaches: the local engine's socket or named pipe, a `tcp://` address, over TLS when the context has TLS material, or, for an `ssh://` context, its host over SSH, signed in and its host key checked as for an SSH Files Source, where it runs `docker system dial-stdio`. It reads your Docker CLI config folder (`DOCKER_CONFIG`, or `~/.docker`) to find contexts, and never writes to it;
 - for a systemd Journal Source on a host, that host over SSH, signed in and its host key checked as for an SSH Files Source, where it runs only `journalctl` and `systemctl`; on this machine, it runs them here, and connects to nothing;
 - for an IBM MQ Source, the queue manager's mqweb server, at the address you set, which is only read from and never written to: `GET` requests for its Queues and, when you open one, for the Messages on it, and for one you open or refresh, which are Peeked and never taken, and the MQSC command `DISPLAY QMGR`, which mqweb takes as a `POST` but changes nothing, to find the Dead-letter Queue. It reads the client certificate and key files you choose, and never writes to them;
-- for a Solace Source, the broker's SEMP management API, at the address you set, which is only read from and never written to: `GET` requests that look the Message VPN up and list its Queues, with how many Messages are waiting on each. It doesn't read the Messages themselves. It reads the client certificate and key files you choose, and never writes to them;
+- for a Solace Source, the broker's SEMP management API, at the address you set, which is only read from and never written to: `GET` requests that look the Message VPN up and list its Queues, with how many Messages are waiting on each. When you open a Queue, or a Message on it, it also connects to the broker's messaging address, if you set one, through the `solclientjs` you installed, as a client that only browses: Messages are Peeked and never taken, and nothing is published, or left on the broker once it disconnects. The broker is told the client's name, `polyscope/` and a random ID. It reads the client certificate and key files you choose, and never writes to them;
 - GitHub Releases, to check for updates.
 
 ## What it stores
@@ -23,6 +23,8 @@ Only:
 - **SSH host keys you trust**, in the user-data folder (`trusted-host-keys.json`): only servers' public keys and the host names and ports they're trusted for. Polyscope reads your `~/.ssh/config`, `known_hosts` and key files, but never writes to them.
 - **A local cache of Large Files** you've opened, so they can be paged through and searched. The least recently used files are removed once it passes its size cap (2 GB by default, set in **Settings**).
 - **A small log of its own errors**, in the user-data folder (`logs/`, about 2 MB at most). Secret keys, tokens, passwords, passphrases, private keys, credential-bearing URLs, and Azure connection strings' account keys and SAS signatures are redacted before anything is written to it. It never leaves your machine unless you copy it yourself.
+
+Messages' payloads are never written to that log. While it signs in to Solace over TLS, the public CA certificates your computer trusts are in a file in its temporary folder, for `solclientjs` to read.
 
 Nothing Polyscope reads is ever changed: every Source is read-only.
 
