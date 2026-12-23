@@ -1,6 +1,6 @@
 import { useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type Ref } from 'react'
 import { topicPathOf } from '@shared/core-api'
-import type { ConnectionState, EntryNode, Environment, HostKey, LogStreamNode, QueueNode, SourceInfo, SourceTypeId, TopicNode, TreeNode } from '@shared/core-api'
+import type { ConnectionState, EntryNode, Environment, HostKey, LogStreamNode, OpenableNode, QueueNode, SourceInfo, SourceTypeId, TopicNode, TreeNode } from '@shared/core-api'
 import type { Theme } from '@shared/settings'
 import { core, describeError } from '../core-client'
 import { environmentOf } from '../environments'
@@ -38,7 +38,7 @@ interface Props {
   /** Opens a Topic Subscription, saved or not, Following it, in the preview tab, or in a tab of its own when pinned; without it, they don't open. */
   onOpenTopic?(source: SourceInfo, node: TopicNode, options?: { pinned: boolean }): void
   /** Opens a file, Log Stream, Queue or Topic Subscription to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode | TopicNode): void
+  onOpenToSide?(source: SourceInfo, node: OpenableNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */

@@ -58,7 +58,7 @@ describe('opening an IBM MQ Message', () => {
       path: messagePathOf(orders, hexId),
       name: hexId,
       queuePath: orders,
-      peekedAt: expect.any(Number),
+      readAt: expect.any(Number),
       properties: {
         id: hexId,
         correlationId,
@@ -76,7 +76,7 @@ describe('opening an IBM MQ Message', () => {
       },
       payload: { state: 'read', size: 12, content: '{"order": 1}', encoding: 'utf-8', language: 'json', bytes: base64('{"order": 1}'), contentType: 'text/plain;charset=utf-8' }
     })
-    expect(opened.peekedAt).toBeGreaterThanOrEqual(before)
+    expect(opened.readAt).toBeGreaterThanOrEqual(before)
     const expiresAt = opened.properties.expiresAt as number
     expect(expiresAt).toBeGreaterThanOrEqual(before + 60_000)
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 60_000)

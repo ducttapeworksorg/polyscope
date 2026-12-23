@@ -15,13 +15,16 @@ const maxKeptBytes = 256 * 1024 * 1024
 
 /** A Message kept, with when it was caught, in milliseconds since the epoch. */
 export interface KeptMessage extends CaughtMessage {
+  /** Its place in the order they came, from 1. */
+  number: number
   caughtAt: number
 }
 
-function summaryOf(id: string, { topic, properties, bytes, contentType, caughtAt }: KeptMessage): CaughtMessageSummary {
+function summaryOf(id: string, { number, topic, properties, bytes, contentType, caughtAt }: KeptMessage): CaughtMessageSummary {
   const { applicationMessageId, correlationId, format, time } = properties
   return {
     id,
+    number,
     topic,
     caughtAt,
     ...(applicationMessageId !== undefined && { applicationMessageId }),
@@ -37,6 +40,7 @@ export function createTopicList() {
   // Oldest first, as a Map keeps them: those told of, then those waiting to be.
   const kept = new Map<string, KeptMessage>()
   let keptBytes = 0
+  let caughtCount = 0
   let shown: string[] = []
 
   const letGo = (id: string) => {
@@ -53,7 +57,7 @@ export function createTopicList() {
     /**
      * Starts a Follow adding to the list, which `emit`s the Messages `receive` is given, a few at a time. Paused, it holds
      * back the last `cap` of them, and keeps those already told of, which are still shown. Stopped, it first tells of
-     * those it has.
+     * those it has. Over maxKeptBytes, those held back go before those shown, which the UI can't be told of while paused.
      */
     follow(cap: number, emit: (update: FollowUpdate) => void): Follow & { receive(message: CaughtMessage): void } {
       let waiting: CaughtMessageSummary[] = []
@@ -65,22 +69,23 @@ export function createTopicList() {
         clearTimeout(timer)
         timer = undefined
         if (!waiting.length) return
-        const messages = waiting
+        const messages = waiting.filter(({ id }) => kept.has(id))
         waiting = []
-        shown.push(...messages.map(({ id }) => id))
+        shown = [...shown, ...messages.map(({ id }) => id)].filter((id) => kept.has(id))
         shown.splice(0, Math.max(shown.length - cap, 0)).forEach(letGo)
-        emit({ kind: 'messages', messages })
+        emit({ kind: 'messages', messages, oldestKept: kept.get(shown[0]!)!.number })
       }
 
       return {
         receive(message) {
           if (stopped) return
           const id = randomUUID()
-          const caught = { ...message, caughtAt: Date.now() }
+          const caught = { ...message, number: ++caughtCount, caughtAt: Date.now() }
           kept.set(id, caught)
           keptBytes += caught.bytes.length
           waiting.push(summaryOf(id, caught))
           if (waiting.length > cap) letGo(waiting.shift()!.id)
+          while (paused && keptBytes > maxKeptBytes && waiting.length > 1) letGo(waiting.shift()!.id)
           for (const oldest of kept.keys()) {
             if (keptBytes <= maxKeptBytes || oldest === id) break
             letGo(oldest)

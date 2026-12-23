@@ -5,7 +5,7 @@ import { describeFailure } from '../core-client'
 import { t } from '../i18n'
 import type { LevelCounts } from '../log-entries'
 import { logLevels } from '../log-level'
-import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
+import { hiddenLevelsOf, isCaught, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
 import { MessageList } from './MessageList'
@@ -177,7 +177,7 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             onToggleWrap={() => model.toggleWrap(activeTab.key)}
             onTogglePretty={() => model.togglePretty(activeTab.key)}
             {...(onSaveMessageCopy && { onSaveCopy: (withProperties: boolean) => activeTab.file.view === 'message' && onSaveMessageCopy(activeTab.file, withProperties) })}
-            {...(activeTab.file.queuePath !== undefined && { onRefresh: () => model.reopenTabAs(activeTab.key) })}
+            {...(!isCaught(activeTab.file) && { onRefresh: () => model.reopenTabAs(activeTab.key) })}
           />
           <MessagePropertiesPanel properties={activeTab.file.properties} />
         </>

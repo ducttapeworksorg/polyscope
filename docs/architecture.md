@@ -184,7 +184,7 @@ flowchart TB
   subgraph Abstractions["Backend contracts"]
     FS["FileSource interface<br/>listChildren · stat · read(range)"]
     LS["LogSource interface<br/>listChildren · readLog · followLog · containerInstance"]
-    MS["MessageSource interface<br/>listPage, peek, readMessage"]
+    MS["MessageSource interface<br/>listPage, peek, readMessage, followTopic"]
   end
 
   subgraph Impl["Source Type implementations"]
@@ -271,7 +271,7 @@ These do the heavy lifting on top of the contracts, so every backend gets them f
 - **Large Files** (`large-file.ts`, `large-file-cache.ts`, `line-index.ts`, `large-file-search.ts`): a file over the threshold (50 MB by default) opens end-first. The core reads its last lines straight away, then copies the whole file into a size-capped LRU disk cache in the background (local, uncompressed files are read in place instead), building a sparse index of line offsets as it goes. After that, `readLargeFileLines` can jump to any line, and `searchLargeFile` runs a regex over the cached file, streaming matches back as events.
 - **Save a copy** (`save-copy.ts`): copies a file's bytes as stored to a place on this computer, a range at a time, into a part file beside it that's renamed into place once whole and removed if the save is cancelled or fails. The core starts one through `saveCopy` (`CoreSaves`), which only a host calls, with the place the user picked in the host's own Save dialog: the renderer can say which file to save, never where to write. Progress comes as `SaveCopyEvent`s, and `cancelSaveCopy` stops one. A log view's lines are saved the same way, by `saveLogCopy`, from the text the renderer holds, which the host passes on with the place picked; and so is a Message's payload, by `saveMessageCopy`, from the bytes its tab holds, with its properties in a `.properties.json` beside it if asked, neither put in place without the other.
 - **Escape sequences** (`ansi.ts`): ANSI escape sequences are removed from every log where the core produces its lines: a Log Stream's lines as read and as Followed (in `core.ts`, for every Source Type), a file that opens as a log (its language `log`, decided when it opens, and its bytes for VS Code's editor in the Extension Copy), and a Large File's lines as decoded for paging and search, before a long line is cut short. Other files, and the bytes Save a copy copies, are left as stored.
-- **Follows** (`log-follow.ts`, `file-follow.ts`): keep a view up to date. A Log Stream Follow holds a connection to its backend (a stream from the Kubernetes API, or a place in a CloudWatch Logs Source's poller), reconnecting with backoff and, for a Source Type with restarts, carrying on across them. A file Follow polls `stat` and reads what was added, noticing when the file is truncated or rotated: by its identity (device and inode) where the File Source tells one, and otherwise, as over SFTP, by the bytes just before where it had read up to changing. Both can pause, holding back at most the view's "Last N lines" until resumed.
+- **Follows** (`log-follow.ts`, `file-follow.ts`): keep a view up to date. A Log Stream Follow holds a connection to its backend (a stream from the Kubernetes API, or a place in a CloudWatch Logs Source's poller), reconnecting with backoff and, for a Source Type with restarts, carrying on across them. A file Follow polls `stat` and reads what was added, noticing when the file is truncated or rotated: by its identity (device and inode) where the File Source tells one, and otherwise, as over SFTP, by the bytes just before where it had read up to changing. Both can pause, holding back at most the view's "Last N lines" until resumed. A Topic Subscription's Follow (`topic-list.ts`) sends the Messages its Message Source catches in batches, and keeps the latest to open; it pauses likewise, and ends rather than reconnecting when its connection drops.
 
 #### Persistence and secrets
 
@@ -301,7 +301,7 @@ Besides the core, the main process owns what needs the OS: native folder and fil
 1. Creates the core over the extension's global storage folder, with secrets in VS Code's `SecretStorage` (`secret-storage.ts`).
 2. Registers a read-only **`FileSystemProvider`** for the `polyscope://<sourceId>/<path>` scheme (`file-provider.ts`, `polyscope-uri.ts`), so VS Code's own editor can open Source files.
 3. Registers the **sidebar webview view** (`sidebar-view.ts`), which shows Polyscope's Sources pane.
-4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams, Queues and Large Files, which VS Code's editor can't show (ADR 0005), and for Messages, whose properties it has no place for but a hover.
+4. Opens **viewer webview tabs** (`viewer-tab.ts`) for Follows, Log Streams, Queues, Topic Subscriptions and Large Files, which VS Code's editor can't show (ADR 0005), and for Messages, whose properties it has no place for but a hover.
 5. Decorates `polyscope://` tabs with their Environment's colour (`tab-decorations.ts`, `environment-colors.ts`).
 6. Highlights the Messages open in VS Code's editor and shows their properties in its hover (`message-documents.ts`).
 7. Saves copies of files, log views' lines and Messages where VS Code's Save dialog says, showing each in a progress notification with Cancel (`save-progress.ts`).
@@ -318,7 +318,7 @@ flowchart LR
   OV1 -- no --> Lim{over open-anyway limit?}
   Lim -- no --> Editor
   Lim -- yes --> Refuse["Refuse, offer to turn ownViewer on"]
-  K -- queue --> Viewer
+  K -- "queue, topic or caught Message" --> Viewer
   K -- "log / follow / message" --> OV2{ownViewer on?}
   OV2 -- yes --> Viewer
   OV2 -- "no (log and message only)" --> Editor
@@ -470,7 +470,7 @@ sequenceDiagram
 
 The same pattern covers Large Files (`openFile` → `largeFileId` → `LargeFileEvent` caching progress) and Large File search (`searchLargeFile` → `searchId` → `LargeFileSearchEvent` matches). On the desktop, `forwardCoreEvents` in `ipc.ts` sends every core event to the window. In the extension, `serveBridge` sends them to each webview.
 
-**Clean-up rule:** whoever starts a Follow or opens a Large File must stop or close it. `use-tabs` does this when the last tab showing one closes. `serveBridge` does it when a webview goes away. Disconnecting a Source stops all its activity in the core.
+**Clean-up rule:** whoever starts a Follow, opens a Large File or Follows a Topic Subscription must stop or close it, a topic's list of caught Messages (`closeTopicList`) included. `use-tabs` does this when the last tab showing one closes. `serveBridge` does it when a webview goes away. Disconnecting a Source stops all its activity in the core.
 
 ### Dependency rules
 
@@ -495,7 +495,7 @@ The three `tsconfig.*.json` projects enforce most of this: `tsconfig.web.json` (
 | Secrets (S3 and CloudWatch Logs secret keys, Azure Blob Storage connection strings and SASs, SSH key passphrases and passwords, IBM MQ and Solace passwords and client certificate passphrases) | Core (`secret-store`) | `secrets.json`, encrypted with `safeStorage`; VS Code `SecretStorage` in the extension | Yes |
 | Large File cache | Core (`large-file-cache`) | `large-file-cache/` in the data folder, LRU-capped by `cacheSizeCap` | Yes (reused if the file hasn't changed) |
 | App log | Host (`app-log.ts`) | `logs/` in the data folder | Yes, rotated |
-| Connections, Follows, open Large Files | Core, in memory | — | No: every Source starts Disconnected |
+| Connections, Follows, open Large Files, caught Messages | Core, in memory | — | No: every Source starts Disconnected |
 | Tabs, tree expansion, selection | Renderer, in memory | — | No (VS Code restores its own editor tabs) |
 | Sidebar width | Renderer | `localStorage` | Yes |
 

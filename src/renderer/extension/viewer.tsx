@@ -74,6 +74,9 @@ function ViewerTab() {
     void syncConnection()
   }, [])
 
+  // Afresh each time, as what it calls has the tabs as they were when rendered.
+  useEffect(() => bridge.onOpenedAgain(() => source && request.kind === 'topic' && void tabs.openTopic(source, { path, name }, { pinned: true })))
+
   // Named as the desktop app names its tab, marked while the log view shows the Previous Log.
   const title = tabs.activeTab && tabName(tabs.activeTab)
   useEffect(() => {

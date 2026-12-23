@@ -21,6 +21,7 @@ import type {
   LogStreamNode,
   MessageNode,
   NodeStatus,
+  OpenableNode,
   QueueNode,
   ReadyCount,
   SourceInfo,
@@ -69,7 +70,7 @@ interface Props {
   /** Asks for a one-off Topic Subscription of the Source to Follow; without it, the tree offers none. */
   onFollowTopic?(source: SourceInfo): void
   /** Opens a file, Log Stream, Queue or Topic Subscription to the side, in another Pane; without it, the tree offers no "Open to the Side". */
-  onOpenToSide?(source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode | TopicNode): void
+  onOpenToSide?(source: SourceInfo, node: OpenableNode): void
   /** Follows a file of a Local, Kubernetes Files or SSH Files Source in a log view; without it, files offer no Follow. */
   onFollowFile?(source: SourceInfo, node: EntryNode): void
   /** Saves a copy of a file, asking where; without it, files offer no "Save a copy…". */
@@ -590,7 +591,7 @@ export function SourceTree(props: Props) {
   }
 
   /** "Open to the Side" for a file, Log Stream, Queue or Topic Subscription, if offered. */
-  const toSideItems = (node: EntryNode | LogStreamNode | QueueNode | TopicNode): MenuItem[] =>
+  const toSideItems = (node: OpenableNode): MenuItem[] =>
     onOpenToSide ? [{ label: t('tree.openToSide'), onSelect: () => onOpenToSide(source, node) }] : []
 
   /** Opens a Log Stream's log, from its row or a row standing in for it. */

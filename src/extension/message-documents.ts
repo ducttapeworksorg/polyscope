@@ -13,10 +13,10 @@ export interface MessageDocuments {
 }
 
 /** What's kept of a Message for its document: all but its payload, which the document has. */
-type Noted = Pick<OpenedMessage, 'properties' | 'peekedAt' | 'idShared'> & { language?: string }
+type Noted = Pick<OpenedMessage, 'properties' | 'readAt' | 'idShared'> & { language?: string }
 
 /** A Message's properties, as Markdown; what its application wrote is shown as it is, never as Markdown. */
-function hoverOf({ properties, peekedAt, idShared }: Noted): MarkdownString {
+function hoverOf({ properties, readAt, idShared }: Noted): MarkdownString {
   const markdown = new MarkdownString()
   const list = (shown: PropertyShown[]) => {
     for (const { name, value } of shown) markdown.appendMarkdown('- **').appendText(name).appendMarkdown('**: ').appendText(value).appendMarkdown('\n')
@@ -28,7 +28,7 @@ function hoverOf({ properties, peekedAt, idShared }: Noted): MarkdownString {
     paragraph(t('message.userProperties'))
     list(properties.userProperties)
   }
-  paragraph(t('message.peekedAt', { time: formatDateTimeInZone(peekedAt) }))
+  paragraph(t('message.peekedAt', { time: formatDateTimeInZone(readAt) }))
   if (idShared) paragraph(t('message.idShared'))
   return markdown
 }
@@ -64,8 +64,8 @@ export function registerMessageDocuments(): MessageDocuments {
   )
 
   return {
-    noteRead(uri, { properties, peekedAt, idShared, payload }) {
-      noted.set(uri.toString(), { properties, peekedAt, ...(idShared && { idShared }), ...(payload.state === 'read' && { language: payload.language }) })
+    noteRead(uri, { properties, readAt, idShared, payload }) {
+      noted.set(uri.toString(), { properties, readAt, ...(idShared && { idShared }), ...(payload.state === 'read' && { language: payload.language }) })
     },
     dispose: () => registered.dispose()
   }

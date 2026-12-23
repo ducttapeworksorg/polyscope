@@ -68,11 +68,11 @@ export function TopicListView({ list, following, onOpen, place, onPlace }: Props
       row={(index) => {
         const row = rows[index]!
         if (row.kind === 'mark') return <span role="gridcell">{t(`topicList.mark.${row.reason}`, { time: formatDateTime(row.at) })}</span>
-        const { number, message } = row
+        const { message } = row
         return (
           <>
             <span role="gridcell" className="message-list__number">
-              {formatCount(number)}
+              {formatCount(message.number)}
             </span>
             <span role="gridcell">{formatDateTime(message.caughtAt)}</span>
             <span role="gridcell" className="message-list__id" title={message.topic}>

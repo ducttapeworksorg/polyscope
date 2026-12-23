@@ -37,6 +37,8 @@ export interface ExtensionBridge extends PolyscopeBridge {
   ownViewer(): Promise<boolean>
   /** Tells `listener` whenever `polyscope.ownViewer` changes; returns what unsubscribes it. */
   onOwnViewerChanged(listener: (on: boolean) => void): () => void
+  /** Tells `listener` when the Topic Subscription a viewer tab shows is opened again, to be Followed again if it's stopped; returns what unsubscribes it. */
+  onOpenedAgain(listener: () => void): () => void
 }
 
 /** The bridge's calls: everything but its subscriptions and what it says about itself. */
@@ -52,6 +54,7 @@ export interface BridgeEvents {
   saveCopyEvent: SaveCopyEvent
   updateStatus: UpdateStatus
   ownViewerChanged: boolean
+  openedAgain: null
 }
 
 export type BridgeEvent = keyof BridgeEvents

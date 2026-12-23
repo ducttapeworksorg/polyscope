@@ -3,7 +3,7 @@ import type { MessageProperties, OpenedMessage } from '@shared/core-api'
 import { t } from '../i18n'
 import { formatDateTime } from '../i18n/format'
 import { propertiesShown } from '../message-properties'
-import { editorTextOf, offersPretty, type OpenTab } from '../workspace'
+import { editorTextOf, isCaught, offersPretty, type OpenTab } from '../workspace'
 import { SaveCopyButton } from './FileToolbar'
 import { Toggle } from './LogToolbar'
 
@@ -24,11 +24,11 @@ export function OpenedMessageToolbar({ tab, message, onToggleWrap, onTogglePrett
   const text = editorTextOf(message) !== undefined
   const pretty = offersPretty(message)
   const unreadable = message.payload.state === 'unreadable'
-  const caught = message.queuePath === undefined
+  const caught = isCaught(message)
   return (
     <div className="log-toolbar">
       <span className="log-toolbar__label" title={t(caught ? 'message.caughtAt.tooltip' : 'message.peekedAt.tooltip')}>
-        {t(caught ? 'message.caughtAt' : 'message.peekedAt', { time: formatDateTime(message.peekedAt) })}
+        {t(caught ? 'message.caughtAt' : 'message.peekedAt', { time: formatDateTime(message.readAt) })}
       </span>
       <div className="log-toolbar__toggles">
         {onSaveCopy && (

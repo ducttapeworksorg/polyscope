@@ -66,23 +66,27 @@ export interface LogFailed {
 export type TopicStopReason = 'stopped' | Extract<FollowEndReason, 'disconnected' | 'connectionLost'>
 
 /** A row of a Followed Topic Subscription's list: a Message it caught, numbered from the first, or a mark where a Follow stopped. */
-export type TopicRow = { kind: 'message'; number: number; message: CaughtMessageSummary } | { kind: 'mark'; reason: TopicStopReason; at: number }
+export type TopicRow = { kind: 'message'; message: CaughtMessageSummary } | { kind: 'mark'; reason: TopicStopReason; at: number }
 
 /** A Topic Subscription and the Messages it caught, over one Follow after another. */
 export interface TopicList extends FollowedTopic {
   /** Newest last. */
   rows: TopicRow[]
-  /** How many Messages it has caught, those dropped since included. */
-  caughtCount: number
   /** How many rows have been dropped from its start. */
   droppedRows: number
 }
 
 /** The list a Topic Subscription starts with: none, as a topic keeps no history. */
-export const topicListOf = (followed: FollowedTopic): TopicList => ({ ...followed, rows: [], caughtCount: 0, droppedRows: 0 })
+export const topicListOf = (followed: FollowedTopic): TopicList => ({ ...followed, rows: [], droppedRows: 0 })
 
 /** What a tab shows: a file, a Log Stream or a file's last lines in a log view (followed or not), a Peeked Queue's Messages, those a Topic Subscription caught, or one Message. */
 export type TabContent = OpenedFile | PeekedQueue | TopicList | OpenedMessage | LogSnapshot | FollowedLog | FileLog | FollowedFile | LogTooLarge | LogFailed
+
+/** Whether a tab lists Messages: a Queue's, or those a Topic Subscription caught. */
+export const isMessageList = (content: TabContent): content is PeekedQueue | TopicList => content.view === 'messages' || content.view === 'topic'
+
+/** Whether a Message was caught by a Topic Subscription, rather than Peeked on a Queue: it can't be read again. */
+export const isCaught = ({ queuePath }: OpenedMessage) => queuePath === undefined
 
 /** Whether a tab's content is shown in a log view. */
 export const isLog = (content: TabContent): content is LogSnapshot | FileLog | LogTooLarge | LogFailed =>
@@ -646,18 +650,19 @@ function topicTabOf(ws: Workspace, followId: string) {
   return tab?.file.view === 'topic' ? { key: tab.key, list: tab.file } : undefined
 }
 
-/** Adds the Messages a Follow caught to the end of its Topic Subscription's list, dropping the oldest beyond as many as it keeps. */
-export function addCaughtMessages(ws: Workspace, followId: string, messages: CaughtMessageSummary[]): Workspace {
+/** Adds the Messages a Follow caught to the end of its Topic Subscription's list, dropping the oldest beyond as many as it keeps, and those before `oldestKept`, which the core no longer does. */
+export function addCaughtMessages(ws: Workspace, followId: string, messages: CaughtMessageSummary[], oldestKept = 0): Workspace {
   const tab = topicTabOf(ws, followId)
   if (!tab) return ws
   const { key, list } = tab
-  const rows = [...list.rows, ...messages.map((message, i): TopicRow => ({ kind: 'message', number: list.caughtCount + i + 1, message }))]
-  let excess = rows.filter(({ kind }) => kind === 'message').length - list.lastNMessages
+  const rows = [...list.rows, ...messages.map((message): TopicRow => ({ kind: 'message', message }))]
+  const numbers = rows.flatMap((row) => (row.kind === 'message' ? [row.message.number] : []))
+  let excess = Math.max(numbers.length - list.lastNMessages, numbers.filter((number) => number < oldestKept).length)
   let dropped = 0
   while (excess > 0) if (rows[dropped++]!.kind === 'message') excess--
   // A mark left first would say where nothing shown stopped.
   while (dropped && rows[dropped]?.kind === 'mark') dropped++
-  return updateTab(ws, key, { file: { ...list, rows: rows.slice(dropped), caughtCount: list.caughtCount + messages.length, droppedRows: list.droppedRows + dropped } })
+  return updateTab(ws, key, { file: { ...list, rows: rows.slice(dropped), droppedRows: list.droppedRows + dropped } })
 }
 
 /** Marks where a Topic Subscription's Follow stopped, keeping the Messages it caught. */

@@ -4,7 +4,7 @@ import '../src/styles/app.css'
 import './webview.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { EntryNode, LogStreamNode, QueueNode, SourceInfo, TopicNode } from '@shared/core-api'
+import type { OpenableNode, SourceInfo } from '@shared/core-api'
 import type { OpenRequest } from '../../extension/bridge/protocol'
 import { SourcesPane } from '../src/components/SourcesPane'
 import { useSources } from '../src/components/use-sources'
@@ -13,7 +13,7 @@ import { bridge } from './bridge'
 /** Asks the extension host to open what was picked in the tree; it decides where. */
 const opener =
   (kind: OpenRequest['kind']) =>
-  (source: SourceInfo, node: EntryNode | LogStreamNode | QueueNode | TopicNode, options?: { pinned: boolean }) => {
+  (source: SourceInfo, node: OpenableNode, options?: { pinned: boolean }) => {
     const pinned = options?.pinned ?? false
     void bridge.open({ kind, sourceId: source.id, path: node.path, name: node.name, pinned })
   }

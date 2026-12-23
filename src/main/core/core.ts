@@ -2180,7 +2180,7 @@ export function createCore(options: CoreOptions = {}): Core {
         view: 'message',
         path: `${open.path}/${messageId}`,
         name: properties.applicationMessageId ?? topic,
-        peekedAt: caughtAt,
+        readAt: caughtAt,
         properties: { topic, ...properties },
         payload: payloadShown(bytes, contentType, undefined)
       }
@@ -2249,14 +2249,14 @@ export function createCore(options: CoreOptions = {}): Core {
       await loaded
       const encoding = options.encoding === undefined ? undefined : checkEncoding(options.encoding)
       return withMessageSource(sourceId, path, async (messageSource) => {
-        const peekedAt = Date.now()
+        const readAt = Date.now()
         const { properties, payload, idShared } = await messageSource.readMessage(path, messageId)
         return {
           view: 'message',
           path: messagePathOf(path, messageId),
           name: messageId,
           queuePath: path,
-          peekedAt,
+          readAt,
           properties,
           payload: payload.state === 'read' ? payloadShown(payload.bytes, payload.contentType, encoding) : payload,
           ...(idShared && { idShared })

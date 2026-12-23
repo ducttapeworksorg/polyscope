@@ -76,6 +76,7 @@ beforeEach(async () => {
     saveLogCopy: async () => ({ ok: true, value: null }),
     saveMessageCopy: async () => ({ ok: true, value: null }),
     retitle: async () => {},
+    onOpenedAgain: () => () => {},
     openFailed: async () => {},
     sourcesChanged: () => {},
     ownViewer: async () => true,
@@ -351,7 +352,16 @@ describe('a webview the host lets go of', () => {
     const caught: string[] = []
     core.onFollowEvent((event) => event.kind === 'messages' && caught.push(...event.messages.map((message) => message.id)))
     broker.publish('orders/new', 'one')
+    // Told only of its own, as another webview's would pile up here.
+    const told: string[] = []
+    bridge.onFollowEvent((event) => event.kind === 'messages' && told.push(event.followId))
+    const others = await core.followTopic(id, topicPathOf('orders/new'))
     await eventually(() => expect(caught).toHaveLength(1))
+    broker.publish('orders/new', 'two')
+    await eventually(() => expect(caught).toHaveLength(3))
+    await eventually(() => expect(told).toContain(followed.value.followId))
+    expect(told).not.toContain(others.followId)
+    await core.closeTopicList(others.topicListId)
 
     host.dispose()
 

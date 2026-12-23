@@ -1194,6 +1194,8 @@ export interface FollowedTopic {
 export interface CaughtMessageSummary extends Omit<MessageSummary, 'id' | 'details'> {
   /** Polyscope's own name for it, in its list: the broker gives it none. */
   id: string
+  /** Its place in the order its list caught them, from 1, counting those never shown, as they came while it was paused. */
+  number: number
   /** The ID its application gave it, if it did. */
   applicationMessageId?: string
   /** The topic it was published to. */
@@ -1213,12 +1215,15 @@ export interface OpenedMessage {
   /** Its Queue's path in its Source's tree; left out for a caught one, which can't be read again. */
   queuePath?: SourcePath
   /** Milliseconds since the epoch at which it was Peeked, or caught. */
-  peekedAt: number
+  readAt: number
   properties: MessageProperties
   payload: ShownPayload | UnreadablePayload
   /** Set when others on its Queue have the same ID: this is the first of them, the only one that can be read. */
   idShared?: true
 }
+
+/** What a Source's tree opens in a tab. */
+export type OpenableNode = EntryNode | LogStreamNode | QueueNode | TopicNode
 
 export type TreeNode = EntryNode | LogNode | MessageNode | ErrorNode | MoreNode | FoldedNode
 
@@ -1492,8 +1497,8 @@ export type FollowEndReason = 'exited' | 'gone' | 'disconnected' | 'connectionLo
 export type FollowUpdate =
   /** New lines, formatted like the snapshot's (with timestamps if it had them). */
   | { kind: 'lines'; lines: string[] }
-  /** Messages a Followed Topic Subscription caught, oldest first. */
-  | { kind: 'messages'; messages: CaughtMessageSummary[] }
+  /** Messages a Followed Topic Subscription caught, oldest first, and the number of the oldest its list still keeps: those before it can't be opened any more. */
+  | { kind: 'messages'; messages: CaughtMessageSummary[]; oldestKept: number }
   /** The Log Stream restarted (from a Source Type with restarts); the lines after this are its new run's. */
   | { kind: 'restarted' }
   /** A followed file was cut short; the lines after this are from its start. */

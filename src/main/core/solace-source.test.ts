@@ -525,7 +525,7 @@ describe('a Solace Source’s Topic Subscriptions', () => {
     core.onFollowEvent((event) => updates.push(event))
     const { followId } = await core.followTopic(source.id, orders.path)
     solclient.publish('orders/new', { payload: 'one' })
-    await expect.poll(() => updates).toEqual([{ followId, kind: 'messages', messages: [expect.objectContaining({ topic: 'orders/new', details: { state: 'read', size: 3, preview: 'one' } })] }])
+    await expect.poll(() => updates).toEqual([{ followId, kind: 'messages', oldestKept: 1, messages: [expect.objectContaining({ topic: 'orders/new', details: { state: 'read', size: 3, preview: 'one' } })] }])
     solclient.dropFollows()
     await expect.poll(() => updates.at(-1)).toEqual({ followId, kind: 'ended', reason: 'connectionLost' })
 
