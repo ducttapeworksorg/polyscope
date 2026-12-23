@@ -1,6 +1,6 @@
 # Polyscope for VS Code
 
-**Read files and logs wherever they live, without leaving VS Code.** Browse a local folder, a folder on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, a Linux host's systemd journal, or the Queues of an IBM MQ queue manager or a Solace Message VPN, all from one sidebar and all read the same way.
+**Read files, logs and messages wherever they live, without leaving VS Code.** Browse a local folder, a folder on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, a Linux host's systemd journal, or the Queues of an IBM MQ queue manager or a Solace Message VPN, all from one sidebar and all read the same way.
 
 Chasing a problem across systems usually means a terminal per place: `tail -f` for a server's files, `aws s3 cp` for archived logs, `kubectl logs` and `kubectl exec … cat` for a cluster, `docker logs` per container, the CloudWatch console one log stream at a time, `journalctl -u` for a server's services. Polyscope puts them in one tree, opens them in the editor you already know, and never writes to any of them.
 
@@ -10,6 +10,7 @@ Chasing a problem across systems usually means a terminal per place: `tail -f` f
 
 - **Every place in one sidebar.** Local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside pods, pod logs, Docker container logs, CloudWatch logs, systemd journals, and IBM MQ and Solace Queues, each configured once as a **Source**.
 - **Logs that keep up.** Follow a container's log, or a growing file, live. Pause to read, and pick up where you left off. A crashed container's **Previous Log** is a toggle away, in the same tab.
+- **Messages, without taking them.** Click an IBM MQ Queue to **Peek** the Messages waiting on it, and open one to see its properties above its payload. Nothing is consumed, moved or put back, on a Dead-letter Queue either.
 - **Files of any size.** A multi-gigabyte file opens end-first in a paged viewer, without downloading all of it. Compressed files (`.gz`, `.zst`) open decompressed.
 - **Always know where you are.** Label Sources with an **Environment** like *prod* or *staging*. Its colour tints every tab from that Source, so a file from prod stands out.
 - **Feels like VS Code.** Files open read-only in VS Code's own editor, with its search, highlighting and keybindings. The sidebar and viewer tabs take the colours of your theme.
@@ -47,19 +48,19 @@ Chasing a problem across systems usually means a terminal per place: `tail -f` f
 
 1. Choose the Polyscope icon in the activity bar to open the Polyscope sidebar.
 2. Choose **+** next to **Sources**, pick a Source Type, fill in where it points, and choose **Test connection**, then **Add Source**.
-3. Expand the Source to connect to it, and click a file or a container to open it. Choose **Follow** to watch it grow.
+3. Expand the Source to connect to it, and click a file, a container or a Queue to open it. Choose **Follow** to watch it grow.
 
 ![The Add Source dialog in the Polyscope sidebar, for an S3 bucket](https://raw.githubusercontent.com/ducttapeworksorg/polyscope/main/docs/images/vscode-add-source.png)
 
 ## Viewer tabs
 
-Followed files, container logs (Kubernetes and Docker), CloudWatch logs, systemd journals and Large Files open in a Polyscope viewer tab, which appends live lines and pages through a multi-gigabyte file. Turn off the `polyscope.ownViewer` setting to open everything in VS Code's editor instead: Log Streams as a snapshot of their Last N lines, with no way to switch to a container's Previous Log, Large Files only up to the "open anyway" limit in Polyscope's Settings, and no Follow.
+Followed files, container logs (Kubernetes and Docker), CloudWatch logs, systemd journals and Large Files open in a Polyscope viewer tab, which appends live lines and pages through a multi-gigabyte file. So do an IBM MQ Queue's Messages, as a list, and each Message you open from it, with its properties above its payload. (Messages on Solace Queues can't be shown yet, only how many there are.) Turn off the `polyscope.ownViewer` setting to open everything in VS Code's editor instead: Log Streams as a snapshot of their Last N lines, with no way to switch to a container's Previous Log, Large Files only up to the "open anyway" limit in Polyscope's Settings, and no Follow. A Queue's list of Messages still opens in a viewer tab, but a Message opens as its payload in VS Code's editor, with its properties in the hover.
 
 ![A Large File in a Polyscope viewer tab, listing every line matching a search](https://raw.githubusercontent.com/ducttapeworksorg/polyscope/main/docs/images/vscode-large-file.png)
 
 ## Remote development
 
-Under Remote-SSH, WSL and Dev Containers, Polyscope runs on the remote machine. A Local Filesystem Source browses the remote's disk, SSH Files Sources, and systemd Journal Sources on a host, use the remote's `~/.ssh/config`, `known_hosts` and SSH agent, a systemd Journal Source on **This machine** reads the remote's own journal, Kubernetes Sources use the remote's kubeconfig, with its auth plugins, Azure Blob Storage Sources signing in through Azure CLI the remote's `az login`, Docker Logs Sources the remote's Docker engine and contexts, and S3 and CloudWatch Logs Sources signing in with an AWS profile the remote's AWS config, credentials and SSO sessions.
+Under Remote-SSH, WSL and Dev Containers, Polyscope runs on the remote machine. A Local Filesystem Source browses the remote's disk, SSH Files Sources, and systemd Journal Sources on a host, use the remote's `~/.ssh/config`, `known_hosts` and SSH agent, a systemd Journal Source on **This machine** reads the remote's own journal, Kubernetes Sources use the remote's kubeconfig, with its auth plugins, Azure Blob Storage Sources signing in through Azure CLI the remote's `az login`, Docker Logs Sources the remote's Docker engine and contexts, and S3 and CloudWatch Logs Sources signing in with an AWS profile the remote's AWS config, credentials and SSO sessions. IBM MQ and Solace Sources reach their brokers from the remote, so ones only it can reach work, and read client certificates from its disk.
 
 ## UNC shares on Windows
 

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { messageDetailsLimit, messagePathOf, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo } from '@shared/core-api'
+import { messageDetailsLimit, messagePathOf, type EntryNode, type LastNLines, type LogStreamNode, type OpenLogOptions, type OpenOptions, type QueueNode, type SourceInfo, type SourcePath } from '@shared/core-api'
 import { core, CoreCallError, describeError } from '../core-client'
 import { createFollowFeed } from '../follow-feed'
 import type { LogLevel } from '../log-level'
+import { shortId } from '../message-properties'
 import { targetOf } from '../source-types'
 import { sinceTimeOf, type SinceChoice } from '../since'
 import {
@@ -37,7 +38,6 @@ import {
   reopenTab,
   setLogView,
   setOpenAs,
-  shortId,
   showPayload,
   toggleLevel as toggleTabLevel,
   type LogFailed,
@@ -209,8 +209,12 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (list?.file.view !== 'messages') return
     const { source, file } = list
     setWorkspace((ws) => pinTab(ws, listKey))
-    await openInTab(source, { path: messagePathOf(file.path, messageId), name: shortId(messageId) }, options, () => core.openMessage(source.id, file.path, messageId))
+    await openMessageOn(source, file.path, messageId, options)
   }
+
+  /** Opens a Message on the Queue at `queuePath`, whether or not a tab lists it. */
+  const openMessageOn = (source: SourceInfo, queuePath: SourcePath, messageId: string, options?: OpenInTabOptions) =>
+    openInTab(source, { path: messagePathOf(queuePath, messageId), name: shortId(messageId) }, options, () => core.openMessage(source.id, queuePath, messageId))
 
   /**
    * Follows a file in a log view, starting from its last lines: in its tab, if it's open (in the editor
@@ -561,6 +565,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     openLog,
     openQueue,
     openMessage,
+    openMessageOn,
     messageListPlaces: messageListPlaces.current,
     followFile,
     followTab,

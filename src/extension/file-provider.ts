@@ -3,6 +3,7 @@ import type { CoreErrorCode } from '@shared/core-api'
 import type { Core } from '../main/core/core'
 import { CoreError } from '../main/core/core-error'
 import { t } from '../renderer/src/i18n'
+import type { MessageDocuments } from './message-documents'
 import { locationOf } from './polyscope-uri'
 
 /** Reports a core failure as VS Code's file system errors, which its editor knows how to show. */
@@ -25,10 +26,10 @@ const readOnly = () => {
 
 /**
  * The read-only `polyscope` file system, through which VS Code's editor shows the files of File Sources, delivered
- * decompressed, and snapshots of Log Streams. Reading a file of a Disconnected Source connects it,
+ * decompressed, snapshots of Log Streams, and Messages' payloads, noting in `messages` what else each says. Reading a file of a Disconnected Source connects it,
  * so the tabs VS Code restores after a reload work.
  */
-export function createFileProvider(core: Core): FileSystemProvider {
+export function createFileProvider(core: Core, messages: Pick<MessageDocuments, 'noteRead'>): FileSystemProvider {
   const connecting = new Map<string, Promise<unknown>>()
 
   /** Connects a Disconnected Source, once however many reads ask at the same time. */
@@ -46,15 +47,24 @@ export function createFileProvider(core: Core): FileSystemProvider {
     await connecting.get(sourceId)
   }
 
-  /** Runs `read` on the Source and path `uri` names, and whether it's a log's, connecting the Source first if needed. */
-  async function reading<T>(uri: Uri, read: (sourceId: string, path: string, log: boolean) => Promise<T>): Promise<T> {
-    const { sourceId, path, log } = locationOf(uri)
+  /** Runs `read` on what `uri` names, connecting the Source first if needed. */
+  async function reading<T>(uri: Uri, read: (location: ReturnType<typeof locationOf>) => Promise<T>): Promise<T> {
+    const location = locationOf(uri)
     try {
-      await connected(sourceId)
-      return await read(sourceId, path, log)
+      await connected(location.sourceId)
+      return await read(location)
     } catch (error) {
       throw asFileSystemError(error, uri)
     }
+  }
+
+  /** A Message's payload, as its bytes are; fails, saying why, if it can't be read. */
+  async function readPayload(uri: Uri, sourceId: string, queuePath: string, messageId: string) {
+    const message = await core.openMessage(sourceId, queuePath, messageId)
+    const { payload } = message
+    if (payload.state === 'unreadable') throw new Error(t(payload.notText ? 'message.notText' : 'message.unreadable', { message: payload.message }))
+    messages.noteRead(uri, message)
+    return Buffer.from(payload.bytes, 'base64')
   }
 
   return {
@@ -63,9 +73,9 @@ export function createFileProvider(core: Core): FileSystemProvider {
     watch: () => new Disposable(() => {}),
 
     stat: (uri) =>
-      reading(uri, async (sourceId, path, log) => {
-        // A log's snapshot is only read once asked for; its size isn't known until then, and needn't be.
-        if (log) return { type: FileType.File, ctime: 0, mtime: 0, size: 0, permissions: FilePermission.Readonly }
+      reading(uri, async ({ sourceId, path, log, messageId }) => {
+        // A log's snapshot, or a Message, is only read once asked for; its size isn't known until then, and needn't be.
+        if (log || messageId !== undefined) return { type: FileType.File, ctime: 0, mtime: 0, size: 0, permissions: FilePermission.Readonly }
         const info = await core.statPath(sourceId, path)
         const modified = info.modifiedTime ?? 0
         const common = { ctime: modified, mtime: modified, permissions: FilePermission.Readonly }
@@ -73,7 +83,7 @@ export function createFileProvider(core: Core): FileSystemProvider {
       }),
 
     readDirectory: (uri) =>
-      reading(uri, async (sourceId, path) => {
+      reading(uri, async ({ sourceId, path }) => {
         const nodes = await core.expand(sourceId, path)
         // Paths keep a folded level, so a directory holds it rather than what the tree shows in its place.
         const folded = nodes.find((node) => node.kind === 'folded')
@@ -85,9 +95,10 @@ export function createFileProvider(core: Core): FileSystemProvider {
 
     // A log's snapshot holds its Source's Last N lines, as a log view first shows.
     readFile: (uri) =>
-      reading(uri, async (sourceId, path, log) =>
-        log ? Buffer.from((await core.openLog(sourceId, path)).content) : core.readFile(sourceId, path)
-      ),
+      reading(uri, async ({ sourceId, path, log, messageId }) => {
+        if (messageId !== undefined) return readPayload(uri, sourceId, path, messageId)
+        return log ? Buffer.from((await core.openLog(sourceId, path)).content) : core.readFile(sourceId, path)
+      }),
 
     writeFile: readOnly,
     createDirectory: readOnly,

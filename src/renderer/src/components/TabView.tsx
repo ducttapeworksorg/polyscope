@@ -34,6 +34,8 @@ interface Props {
   panelId: string
   /** Opens a Large File in an editor anyway; by default, in the tab's own. */
   onOpenAnyway?(key: string): void
+  /** Opens a Message from the list of a tab's Queue; by default, in a tab of the model's. */
+  onOpenMessage?(tab: OpenTab, messageId: string, options: { pinned: boolean }): void
   /** Saves a copy of a tab's file, asking where; without it, files offer no "Save a copy…". */
   onSaveCopy?(tab: OpenTab): void
   /** Saves a copy of a log tab's lines, as shown, one per line, asking where; without it, logs offer no "Save a copy…". */
@@ -48,7 +50,7 @@ interface Props {
  * What a Pane's active tab shows: any error opening it, banners for a Disconnected Source, a pod or Log Stream that's gone or
  * a slowed Follow, its toolbar, and the viewer.
  */
-export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onSaveCopy, onSaveLogCopy, onSaveMessageCopy, children }: Props) {
+export function TabView({ model, tabs, activeTab, paneActive = true, settings, connection, onReconnect, panelId, onOpenAnyway, onOpenMessage, onSaveCopy, onSaveLogCopy, onSaveMessageCopy, children }: Props) {
   const openError = paneActive && model.openError
   const shownLines = useRef<ShownLines | null>(null)
   // How many Log Entries of each Log Level each tab's log has, as its viewer last said.
@@ -197,7 +199,7 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
             key={activeTab.key}
             queue={activeTab.file}
             connected={connection.state === 'connected'}
-            onOpen={(messageId, options) => void model.openMessage(activeTab.key, messageId, options)}
+            onOpen={(messageId, options) => (onOpenMessage ? onOpenMessage(activeTab, messageId, options) : void model.openMessage(activeTab.key, messageId, options))}
             place={model.messageListPlaces.get(activeTab.key)}
             onPlace={(place) => void model.messageListPlaces.set(activeTab.key, place)}
             onDetailsNeeded={(messageIds) => model.loadMessageDetails(activeTab.key, messageIds)}

@@ -373,7 +373,7 @@ Depths are as they were when the Queues were listed. Choose **Refresh** on the S
 
 ### The Messages on a Queue
 
-Click a Queue to **Peek** it: read the Messages waiting on it without taking any. Double-click it to open it in a tab of its own. In the VS Code extension, Queues are listed but can't be Peeked yet.
+Click a Queue to **Peek** it: read the Messages waiting on it without taking any. Double-click it to open it in a tab of its own. In VS Code, its Messages open in a Polyscope viewer tab, and each Message in another, or in VS Code's editor (see [Polyscope for VS Code](installing.md#polyscope-for-vs-code)). Under Remote-SSH, WSL or Dev Containers, the remote machine reaches mqweb.
 
 Peeking needs more than listing Queues does:
 
@@ -410,7 +410,7 @@ Some things can't be shown:
 
 The Queues of one Message VPN, each with how many Messages are waiting on it. Polyscope reads them through **SEMP**, the broker's management API, so there's no Solace client to install. It never publishes, takes, moves or deletes a Message, and changes nothing on the broker.
 
-Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so. In the VS Code extension, Queues are listed but don't open yet.
+Polyscope can't yet show the Messages on a Solace Queue: that needs Solace's own messaging client, which a later version will let you supply. Until then, opening a Queue says so.
 
 ### What to ask your Solace administrator for
 

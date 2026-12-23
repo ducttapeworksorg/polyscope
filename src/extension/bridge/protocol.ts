@@ -8,11 +8,12 @@ import type { PolyscopeBridge } from '../../preload/bridge'
 
 /** What a webview asks the extension host to open, and where it was in the tree. */
 export interface OpenRequest {
-  /** A file, a Log Stream, or a Followed file. */
-  kind: 'file' | 'log' | 'follow'
+  /** A file, a Log Stream, a Followed file, a Queue, to Peek, or a Message on one. */
+  kind: 'file' | 'log' | 'follow' | 'queue' | 'message'
   sourceId: string
+  /** A Message's is as messagePathOf gives it. */
   path: SourcePath
-  /** The file's name, or the container's for a Log Stream. */
+  /** The file's name, the container's for a Log Stream, the Queue's, or the Message's ID, cut short. */
   name: string
   /** Opened in a tab of its own rather than the preview tab. */
   pinned: boolean
@@ -24,11 +25,11 @@ export interface OpenRequest {
 export interface ExtensionBridge extends PolyscopeBridge {
   /** Opens the extension's VS Code settings, such as `polyscope.ownViewer`. */
   openExtensionSettings(): Promise<void>
-  /** Opens a file, Log Stream or Follow wherever the extension host decides. */
+  /** Opens a file, Log Stream, Follow, Queue or Message wherever the extension host decides. */
   open(request: OpenRequest): Promise<void>
   /** Names a viewer tab anew, say once its log view switches to a Previous Log; the sidebar has no title of its own to change. */
   retitle(title: string): Promise<void>
-  /** Whether `polyscope.ownViewer` is on: Follows, Log Streams and Large Files open in Polyscope's viewer tabs. */
+  /** Whether `polyscope.ownViewer` is on: Follows, Log Streams, Messages and Large Files open in Polyscope's viewer tabs. */
   ownViewer(): Promise<boolean>
   /** Tells `listener` whenever `polyscope.ownViewer` changes; returns what unsubscribes it. */
   onOwnViewerChanged(listener: (on: boolean) => void): () => void

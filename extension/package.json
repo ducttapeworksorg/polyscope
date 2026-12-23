@@ -1,7 +1,7 @@
 {
   "name": "polyscope",
   "displayName": "Polyscope",
-  "description": "Read files and logs from local folders, S3 buckets, Kubernetes pods and container logs in one sidebar. Follow logs live, open multi-gigabyte files, and colour tabs by environment. Read-only.",
+  "description": "Read files and logs from local folders, S3 buckets, Kubernetes pods and container logs, and peek IBM MQ queues, in one sidebar. Follow logs live, open multi-gigabyte files, and colour tabs by environment. Read-only.",
   "version": "0.0.0",
   "publisher": "ducttapeworks",
   "license": "Apache-2.0",
@@ -46,6 +46,9 @@
     "docker",
     "docker compose",
     "podman",
+    "ibm mq",
+    "message queue",
+    "dead-letter queue",
     "large file",
     "gzip",
     "zstd",
@@ -63,7 +66,7 @@
         "polyscope.ownViewer": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Open Follows, Log Streams and Large Files in Polyscope's own viewer tabs. When off, everything opens in VS Code's editor: Log Streams as a snapshot of their Last N lines (so no Previous Logs), Large Files only up to the \"open anyway\" limit set in Polyscope's Settings, and files can't be followed."
+          "markdownDescription": "Open Follows, Log Streams, Messages and Large Files in Polyscope's own viewer tabs. When off, everything but a Queue's list of Messages opens in VS Code's editor: a Message as its payload, with its properties in the hover, Log Streams as a snapshot of their Last N lines (so no Previous Logs), Large Files only up to the \"open anyway\" limit set in Polyscope's Settings, and files can't be followed."
         }
       }
     },

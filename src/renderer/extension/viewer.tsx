@@ -4,7 +4,7 @@ import '../src/styles/app.css'
 import './webview.css'
 import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ConnectionState, SourceInfo } from '@shared/core-api'
+import { messageAt, messagePathOf, type ConnectionState, type SourceInfo } from '@shared/core-api'
 import type { OpenRequest } from '../../extension/bridge/protocol'
 import { ApertureMark } from '../src/components/icons'
 import { TabView } from '../src/components/TabView'
@@ -13,6 +13,8 @@ import { useTabs } from '../src/components/use-tabs'
 import { core } from '../src/core-client'
 import { t } from '../src/i18n'
 import { logCopyOf } from '../src/log-copy'
+import { messageCopyOf } from '../src/message-copy'
+import { shortId } from '../src/message-properties'
 import { tabName } from '../src/workspace'
 import { bridge } from './bridge'
 
@@ -38,7 +40,7 @@ const request = JSON.parse(document.getElementById('root')!.dataset['polyscope']
 
 const viewerPanelId = 'viewer-panel'
 
-/** A Polyscope viewer tab in VS Code: the desktop app's viewer and toolbars for one Followed file, Log Stream or Large File. */
+/** A Polyscope viewer tab in VS Code: the desktop app's viewer and toolbars for one Followed file, Log Stream, Large File, Queue or Message. */
 function ViewerTab() {
   const { settings } = useSettings()
   const tabs = useTabs({ onSourcesChanged: async () => {} })
@@ -60,7 +62,11 @@ function ViewerTab() {
       if (!found) return setSourceGone(true)
       setSource(found)
       if (request.kind === 'follow') void tabs.followFile(found, { path, name })
-      else if (request.kind === 'file') void tabs.openFile(found, { path, name }, { pinned: true })
+      else if (request.kind === 'queue') void tabs.openQueue(found, { path, name }, { pinned: true })
+      else if (request.kind === 'message') {
+        const { queuePath, messageId } = messageAt(path)!
+        void tabs.openMessageOn(found, queuePath, messageId, { pinned: true })
+      } else if (request.kind === 'file') void tabs.openFile(found, { path, name }, { pinned: true })
       else void tabs.openLog(found, { path, name }, { pinned: true })
     })
     void syncConnection()
@@ -98,11 +104,19 @@ function ViewerTab() {
         panelId={viewerPanelId}
         // In VS Code's editor rather than this tab's, which then closes.
         onOpenAnyway={() => void bridge.open({ ...request, kind: 'file', pinned: true, inEditor: true })}
+        // In a tab of its own, or in VS Code's editor, as the extension host decides.
+        onOpenMessage={({ file }, messageId, { pinned }) =>
+          void bridge.open({ kind: 'message', sourceId, path: messagePathOf(file.path, messageId), name: shortId(messageId), pinned })
+        }
         // Saved as the desktop app saves them, VS Code's notification showing how it goes.
         onSaveCopy={(tab) => void bridge.saveCopy(tab.source.id, tab.file.path)}
         onSaveLogCopy={(tab, lines) => {
           const copy = logCopyOf(tab, lines, new Date())
           if (copy) void bridge.saveLogCopy(copy.name, copy.text)
+        }}
+        onSaveMessageCopy={(message, withProperties) => {
+          const saving = messageCopyOf(message, withProperties)
+          if (saving) void bridge.saveMessageCopy(saving.name, saving.copy)
         }}
       >
         <div className="viewer__empty">

@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import * as vscode from 'vscode'
-import { cloudWatchSegment, type FollowEvent, type HostKey } from '@shared/core-api'
+import { cloudWatchSegment, messagePathOf, queuePathOf, type FollowEvent, type HostKey, type SourceInfo } from '@shared/core-api'
 import { MB } from '@shared/settings'
 import { hasTestAccount, seedPrefix as seedBlobs, takesTokens, testAzureBlobSource, testEndpoint, testSasUrl } from '../../src/main/core/azure-blob-test-store'
 import { managedIdentity } from '../../src/main/core/azure-test-identity'
@@ -17,6 +17,7 @@ import { startTestDockerEngine } from '../../src/main/core/docker-test-engine'
 import { execInPod } from '../../src/main/core/kubernetes-exec'
 import { startTestApiServer } from '../../src/main/core/kubernetes-test-api-server'
 import { standInJournal } from '../../src/main/core/journal-test-host'
+import { isMqRead, startTestMqweb, type TestMqweb } from '../../src/main/core/mqweb-test-server'
 import {
   hasTestCluster,
   podsNamed,
@@ -30,7 +31,7 @@ import {
 import { hasTestStore, seedPrefix, testS3Source } from '../../src/main/core/s3-test-store'
 import { startTestSshServer } from '../../src/main/core/ssh-test-server'
 import type { TestApi } from '../../src/extension/extension'
-import { polyscopeLogUri as logUriOf, polyscopeUri as uriOf } from '../../src/extension/polyscope-uri'
+import { polyscopeLogUri as logUriOf, polyscopeMessageUri as messageUriOf, polyscopeUri as uriOf } from '../../src/extension/polyscope-uri'
 import { viewerViewType } from '../../src/extension/viewer-tab'
 
 const phase = process.env['POLYSCOPE_TEST_PHASE']
@@ -464,6 +465,48 @@ const firstRunAzure: [string, () => Promise<void>][] = [
 ]
 
 /** A tree node's name, or its kind if it has none (an error's). */
+/**
+ * Runs `test` with an IBM MQ Source of a stand-in mqweb, whose Queue `ORDERS.IN` has two Messages, then deletes the
+ * Source and checks that nothing but reads reached the broker (ADR 0011).
+ */
+async function withMqSource(core: TestApi['core'], test: (source: SourceInfo, mqweb: TestMqweb) => Promise<void>) {
+  const mqweb = await startTestMqweb({
+    deadLetterQueue: 'ORDERS.DEAD',
+    queues: [
+      {
+        name: 'ORDERS.IN',
+        messages: [
+          { id: orderId, payload: orderPayload, correlationId: 'corr_1', priority: 7, usr: 'tenant;"*eu*";string' },
+          { id: 'order-2', payload: '<order id="2"/>' }
+        ]
+      },
+      { name: 'ORDERS.DEAD', messages: [{ id: 'dead-1', payload: 'x', format: 'MQDEAD' }] }
+    ]
+  })
+  const { url, user, password } = mqweb
+  const source = await core.addSource({ type: 'ibmMq', name: 'QM1', host: url, queueManager: 'QM1', auth: 'password', user, password })
+  try {
+    await test(source, mqweb)
+    assert.deepEqual(mqweb.requests.filter((request) => !isMqRead(request)), [])
+  } finally {
+    await core.deleteSource(source.id)
+    await mqweb.close()
+  }
+}
+
+/** A Message's ID as long as a queue manager's own are, and how its tabs show it. */
+const orderId = '414d5120514d312020202020202020200000000000000abc'
+const shortOrderId = '…0000000000000abc'
+const orderPayload = '{"order": 1}'
+
+const ordersIn = { kind: 'queue', path: queuePathOf('ORDERS.IN'), name: 'ORDERS.IN', pinned: true } as const
+
+const order = { kind: 'message', path: messagePathOf(ordersIn.path, orderId), name: shortOrderId, pinned: false } as const
+
+/** How many Polyscope viewer tabs are open. */
+const viewerTabs = () =>
+  vscode.window.tabGroups.all.flatMap(({ tabs }) => tabs).filter(({ input }) => input instanceof vscode.TabInputWebview && input.viewType.endsWith(viewerViewType)).length
+
 const nameOf = (node: { kind: string; name?: string }) => node.name ?? node.kind
 
 /** Collects the lines every Follow gets from now on, until `unsubscribe`. */
@@ -1117,6 +1160,116 @@ const firstRun: [string, () => Promise<void>][] = [
           signIn
         )
       )
+    }
+  ],
+  [
+    'an IBM MQ Source lists its Queues, its password kept in SecretStorage, and a Queue is Peeked in a viewer tab, one however often it’s opened',
+    async () => {
+      const { core, open, secrets } = await extension()
+
+      await withMqSource(core, async (source, mqweb) => {
+        assert.equal(await secrets.get(source.id, 'password'), mqweb.password)
+        await core.connect(source.id)
+        assert.deepEqual((await core.expand(source.id, 'queues')).map(nameOf).sort(), ['ORDERS.DEAD', 'ORDERS.IN'])
+
+        const before = viewerTabs()
+        await open({ ...ordersIn, sourceId: source.id })
+        await eventually(() => activeViewerTab('ORDERS.IN'))
+        // The viewer in the tab asks for the Queue's Messages by itself, through its bridge.
+        await eventually(() => assert.ok(mqweb.requests.some(({ path }) => path.includes('/ORDERS.IN/messagelist'))))
+
+        // As a double-click in the sidebar does.
+        await open({ ...ordersIn, sourceId: source.id })
+        await sleep(1_000)
+        assert.equal(viewerTabs(), before + 1)
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+
+        // Closed, it opens anew.
+        await eventually(() => assert.equal(viewerTabs(), before))
+        await open({ ...ordersIn, sourceId: source.id })
+        await eventually(() => activeViewerTab('ORDERS.IN'))
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      })
+    }
+  ],
+  [
+    'a Message opens in a viewer tab of its own beside its Queue’s, named by the end of its ID, one however often it’s opened',
+    async () => {
+      const { core, open } = await extension()
+
+      await withMqSource(core, async (source, mqweb) => {
+        await core.connect(source.id)
+        await open({ ...ordersIn, sourceId: source.id })
+        await eventually(() => activeViewerTab('ORDERS.IN'))
+        const timesRead = () => mqweb.requests.filter(({ path }) => path.includes('/ORDERS.IN/message?') && path.includes(orderId)).length
+        // The list reads it too, for its preview.
+        await eventually(() => assert.equal(timesRead(), 1))
+        const before = viewerTabs()
+
+        await open({ ...order, sourceId: source.id })
+        await eventually(() => activeViewerTab(shortOrderId))
+        await eventually(() => assert.equal(timesRead(), 2))
+
+        // As a double-click in its Queue's Message list does.
+        await open({ ...order, sourceId: source.id, pinned: true })
+        await sleep(1_000)
+        assert.equal(viewerTabs(), before + 1)
+
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+        await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+      })
+    }
+  ],
+  [
+    'with ownViewer off, a Queue still opens in a viewer tab, and a Message’s payload read-only in a text editor tab, highlighted, with its properties in the hover',
+    async () => {
+      const { core, open } = await extension()
+
+      await withOwnViewer(false, () =>
+        withMqSource(core, async (source) => {
+          await core.connect(source.id)
+          await open({ ...ordersIn, sourceId: source.id })
+          await eventually(() => activeViewerTab('ORDERS.IN'))
+
+          await open({ ...order, sourceId: source.id, pinned: true })
+          const uri = messageUriOf(source.id, order.path, source.name)
+          assert.equal(await shownInTextTab(uri), orderPayload)
+          assert.equal(vscode.window.tabGroups.activeTabGroup.activeTab?.label, shortOrderId)
+          // As the manifest's label formatter describes it.
+          assert.equal(JSON.parse(uri.query).source, 'QM1')
+          await eventually(() => assert.equal(vscode.window.activeTextEditor?.document.languageId, 'json'))
+
+          const hovers = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, new vscode.Position(0, 2))
+          const shown = hovers.flatMap(({ contents }) => contents.map((content) => (typeof content === 'string' ? content : content.value))).join('\n')
+          assert.ok(shown.includes(orderId), shown)
+          assert.match(shown, /Priority.*7/)
+          assert.match(shown, /tenant/)
+          // What an application wrote is shown as it is, not as Markdown.
+          assert.ok(shown.includes('corr\\_1') && shown.includes('\\*eu\\*'), shown)
+
+          await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+          await vscode.commands.executeCommand('workbench.action.closeActiveEditor')
+        })
+      )
+    }
+  ],
+  [
+    'a Message’s tab in VS Code’s editor is tinted with its Source’s Environment, reads while Disconnected, and says why when its payload can’t be read or it’s gone',
+    async () => {
+      const { core, tabDecorations } = await extension()
+      const prod = (await core.listEnvironments()).find(({ name }) => name === 'prod')!
+
+      await withMqSource(core, async (source, mqweb) => {
+        const read = async (queue: string, id: string) => text(await vscode.workspace.fs.readFile(messageUriOf(source.id, messagePathOf(queuePathOf(queue), id))))
+        await core.editSource(source.id, { type: 'ibmMq', name: 'QM1', host: mqweb.url, queueManager: 'QM1', auth: 'password', user: mqweb.user, environmentId: prod.id })
+        const decoration = await tabDecorations.provideFileDecoration(messageUriOf(source.id, order.path), new vscode.CancellationTokenSource().token)
+        assert.equal(decoration?.tooltip, 'prod')
+
+        // As a tab restored after a reload does.
+        assert.equal(await read('ORDERS.IN', 'order-2'), '<order id="2"/>')
+        await assert.rejects(read('ORDERS.DEAD', 'dead-1'), /mqweb can’t return this Message’s payload/)
+        await assert.rejects(read('ORDERS.IN', 'taken'), /no longer on the Queue/)
+      })
     }
   ],
   [

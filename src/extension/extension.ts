@@ -14,12 +14,13 @@ import { formatSize } from '../renderer/src/i18n/format'
 import type { HostShell } from './bridge/host'
 import type { OpenRequest } from './bridge/protocol'
 import { createFileProvider } from './file-provider'
-import { polyscopeLogUri, polyscopeScheme, polyscopeUri } from './polyscope-uri'
+import { registerMessageDocuments } from './message-documents'
+import { polyscopeLogUri, polyscopeMessageUri, polyscopeScheme, polyscopeUri } from './polyscope-uri'
 import { watchSave } from './save-progress'
 import { createVsCodeSecretStore } from './secret-storage'
 import { registerSidebarView } from './sidebar-view'
 import { createTabDecorations, type TabDecorations } from './tab-decorations'
-import { openViewerTab } from './viewer-tab'
+import { createViewerTabs } from './viewer-tab'
 import type { WebviewOptions } from './webview-page'
 
 /** What the extension hands its integration tests, and nothing else. */
@@ -41,7 +42,7 @@ export interface TestApi {
   answerSaveDialogs(answer: (suggested: Uri) => Uri | undefined): void
 }
 
-/** Whether `polyscope.ownViewer` is on: Follows, Log Streams and Large Files open in Polyscope's viewer tabs. */
+/** Whether `polyscope.ownViewer` is on: Follows, Log Streams, Messages and Large Files open in Polyscope's viewer tabs. */
 const ownViewer = () => workspace.getConfiguration('polyscope').get<boolean>('ownViewer', true)
 
 /** Turns `polyscope.ownViewer` on, in the workspace's settings if they turn it off, else in the user's. */
@@ -112,9 +113,12 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
       await commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)
     },
     open,
-    // Only a viewer tab has a title of its own to change; see openViewerTab.
+    // Only a viewer tab has a title of its own to change; see createViewerTabs.
     retitle: async () => {},
-    sourcesChanged: () => tabDecorations.refresh(),
+    sourcesChanged() {
+      tabDecorations.refresh()
+      viewerTabs.sourcesChanged()
+    },
     ownViewer: async () => ownViewer(),
     onOwnViewerChanged(listener) {
       const subscription = ownViewerChanged.event(listener)
@@ -157,6 +161,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
   }
 
   const webviewOptions: WebviewOptions = { core, log, shell, webviewRoot: Uri.joinPath(context.extensionUri, 'dist', 'webview') }
+  const viewerTabs = createViewerTabs(webviewOptions)
 
   /** The Source's name, to label its tabs by; none if it's gone, which VS Code's editor then shows. */
   const sourceNameOf = async (sourceId: string) => (await core.listSources()).find(({ id }) => id === sourceId)?.name
@@ -168,9 +173,9 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 
   /**
    * Opens what a webview asks for where it belongs (ADR 0005), read through the `polyscope` file system when it's
-   * VS Code's editor. With `polyscope.ownViewer` on: a file in VS Code's editor unless it's a Large File; Large Files,
-   * Log Streams and Follows in a viewer tab. Off: everything in VS Code's editor, a Log Stream as a snapshot of its
-   * Last N lines, bar a file over the "open anyway" limit, refused; Follows aren't offered then.
+   * VS Code's editor. A Queue's Message list always opens in a viewer tab, as VS Code's editor has nothing like it. With `polyscope.ownViewer` on: a file in VS Code's editor unless it's a Large File; Large Files,
+   * Log Streams, Follows and Messages in a viewer tab. Off: everything in VS Code's editor, a Log Stream as a snapshot of its
+   * Last N lines, a Message as its payload with its properties in the hover, bar a file over the "open anyway" limit, refused; Follows aren't offered then.
    */
   async function open(request: OpenRequest) {
     const { kind, sourceId, path, pinned, inEditor } = request
@@ -178,15 +183,17 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     const inVsCodeEditor = async (uri: Uri) => {
       await commands.executeCommand('vscode.open', uri, { preview: !pinned })
     }
+    if (kind === 'queue') return viewerTabs.open(request)
     if (kind === 'file') {
       const large = !inEditor && (await isLargeFile(request))
-      if (large && ownViewer()) return openViewerTab(webviewOptions, request)
+      if (large && ownViewer()) return viewerTabs.open(request)
       // Refused before VS Code's editor reads it, as it would hold all of it in memory. Only a compressed file's
       // content has to be read (up to the limit) to tell.
       if (large && (await isOverOpenAnywayLimit(request))) return void refuseTooLarge(request)
       return inVsCodeEditor(polyscopeUri(sourceId, path, await sourceNameOf(sourceId)))
     }
-    if (ownViewer()) return openViewerTab(webviewOptions, request)
+    if (ownViewer()) return viewerTabs.open(request)
+    if (kind === 'message') return inVsCodeEditor(polyscopeMessageUri(sourceId, path, await sourceNameOf(sourceId)))
     if (kind === 'log') return inVsCodeEditor(polyscopeLogUri(sourceId, path, await sourceNameOf(sourceId)))
     // A Follow isn't offered with ownViewer off: VS Code's editor can't append to what it shows.
   }
@@ -201,8 +208,10 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     await open(request)
   }
 
+  const messageDocuments = registerMessageDocuments()
   context.subscriptions.push(
-    workspace.registerFileSystemProvider(polyscopeScheme, createFileProvider(core), { isReadonly: true, isCaseSensitive: true }),
+    messageDocuments,
+    workspace.registerFileSystemProvider(polyscopeScheme, createFileProvider(core, messageDocuments), { isReadonly: true, isCaseSensitive: true }),
     window.registerFileDecorationProvider(tabDecorations),
     registerSidebarView(webviewOptions)
   )

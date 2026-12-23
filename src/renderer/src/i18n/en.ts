@@ -374,7 +374,7 @@ export const en = {
   'settings.updates': 'Updates',
   'settings.version': 'This is Polyscope {version}.',
   'settings.vsCode': 'VS Code',
-  'settings.vsCode.hint': 'VS Code updates the Polyscope extension. Whether Follows, Log Streams and Large Files open in Polyscope’s viewer is set in VS Code’s settings.',
+  'settings.vsCode.hint': 'VS Code updates the Polyscope extension. Whether Follows, Log Streams, Messages and Large Files open in Polyscope’s viewer is set in VS Code’s settings.',
   'settings.openExtensionSettings': 'Open VS Code settings',
   'settings.checkForUpdates': 'Check for updates',
   'settings.update.off': 'A development build doesn’t update itself.',
