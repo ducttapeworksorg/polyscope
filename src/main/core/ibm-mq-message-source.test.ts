@@ -5,7 +5,7 @@ import { describeMessageSourceContract } from './message-source-contract'
 import { isMqRead, startTestMqweb, type TestMqweb } from './mqweb-test-server'
 import { brokerStateOf, testMqTarget } from './mq-test-broker'
 
-const capabilities = { queueDepth: true, messageTime: false }
+const capabilities = { peek: true, follow: false, queueDepth: true, messageTime: false }
 /** The Queues tests/mq/broker.sh seeds, which the stand-in has too. */
 const seeded = { queue: 'ORDERS.IN', payloads: ['one', 'two', 'three'], emptyQueue: 'ORDERS.EMPTY', deadLetterQueue: 'DEV.DEAD.LETTER.QUEUE', systemPrefix: 'SYSTEM.' }
 

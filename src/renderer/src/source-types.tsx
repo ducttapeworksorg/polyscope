@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ComponentType } from 'react'
+import { useEffect, useId, useState, type ComponentType, type ReactNode } from 'react'
 import {
   cloudWatchNameOf,
   defaultAwsAuth,
@@ -12,13 +12,14 @@ import {
   type CloudWatchLogsSourceInfo,
   type DockerLogsSourceInfo,
   type FilesWorkloadKind,
+  type BrokerAuth,
   type IbmMqSourceInfo,
   type JournalTarget,
   type KubeContext,
   type KubernetesFilesSourceInfo,
-  type MqAuth,
   type NewSource,
   type S3SourceInfo,
+  type SolaceSourceInfo,
   type SourceInfo,
   type SourcePath,
   type SourceTypeId,
@@ -38,6 +39,7 @@ import {
   IbmMqIcon,
   KubernetesFilesIcon,
   KubernetesLogsIcon,
+  SolaceIcon,
   SystemdJournalIcon,
   TerminalIcon
 } from './components/icons'
@@ -106,6 +108,17 @@ function SecretField({ kind, value, hint, onChange }: { kind: 'password' | 'pass
       />
       {hint && <span className="field__hint">{t(hint)}</span>}
       {weakSecrets && <span className="field__problem">{t(`signIn.${kind}.weak`)}</span>}
+    </label>
+  )
+}
+
+/** A setting typed in as text. */
+function TextField({ label, hint, value, onChange }: { label: MessageKey; hint?: MessageKey; value: string; onChange(value: string): void }) {
+  return (
+    <label className="field">
+      <span className="field__label">{t(label)}</span>
+      <input className="field__input field__input--path" value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
+      {hint && <span className="field__hint">{t(hint)}</span>}
     </label>
   )
 }
@@ -1058,46 +1071,47 @@ function unitPath({ target, user, host }: SystemdJournalSourceInfo, path: Source
 }
 
 type IbmMqSettings = Extract<NewSource, { type: 'ibmMq' }>
+type SolaceSettings = Extract<NewSource, { type: 'solace' }>
 
-/** The queue manager an IBM MQ Source shows, the mqweb server it's reached through, and how to sign in to it. */
-function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
+/** What a Message Source Type calls its own settings, and says of them. */
+interface BrokerLabels {
+  host: MessageKey
+  hostHint: MessageKey
+  authHint: MessageKey
+}
+
+/**
+ * How a Message Source reaches its broker's management API: its address, `children` for the part of the broker it shows,
+ * and how to sign in to it.
+ */
+function BrokerFields<S extends IbmMqSettings | SolaceSettings>({ value, onChange, editing, labels, children }: FieldsProps<S> & { labels: BrokerLabels; children: ReactNode }) {
   const auth = value.auth ?? 'password'
   // Only a secret stored for the way it signs in counts.
-  const signsInSame = editing?.type === 'ibmMq' && editing.auth === auth
+  const signsInSame = (editing?.type === 'ibmMq' || editing?.type === 'solace') && editing.auth === auth
   const stored = signsInSame && (auth === 'password' ? editing.passwordSet : editing.passphraseSet)
 
-  const set = (changes: Partial<IbmMqSettings>) => onChange({ ...value, ...changes })
-  const text = (key: 'host' | 'queueManager' | 'user', label: MessageKey, hint?: MessageKey, change = (input: string) => set({ [key]: input })) => (
-    <label className="field">
-      <span className="field__label">{t(label)}</span>
-      <input className="field__input field__input--path" value={value[key] ?? ''} onChange={(e) => change(e.target.value)} spellCheck={false} />
-      {hint && <span className="field__hint">{t(hint)}</span>}
-    </label>
-  )
+  const set = (changes: Partial<IbmMqSettings | SolaceSettings>) => onChange({ ...value, ...changes })
   return (
     <>
-      {text('host', 'ibmMqSource.host', 'ibmMqSource.host.hint')}
-      {/* A new Source is named after its queue manager. */}
-      {text('queueManager', 'ibmMqSource.queueManager', undefined, (queueManager) =>
-        set({ queueManager, name: nameFollowing(value.name, value.queueManager.trim(), queueManager.trim()) })
-      )}
+      <TextField label={labels.host} hint={labels.hostHint} value={value.host} onChange={(host) => set({ host })} />
+      {children}
       <div className="field">
-        <span className="field__label" id="mq-auth-label">
-          {t('ibmMqSource.auth')}
+        <span className="field__label" id="broker-auth-label">
+          {t('brokerSource.auth')}
         </span>
-        <div className="segmented" role="radiogroup" aria-labelledby="mq-auth-label">
-          {(['password', 'certificate'] as const satisfies MqAuth[]).map((option) => (
+        <div className="segmented" role="radiogroup" aria-labelledby="broker-auth-label">
+          {(['password', 'certificate'] as const satisfies BrokerAuth[]).map((option) => (
             <label key={option} className="segmented__option">
-              <input type="radio" name="mq-auth" value={option} checked={auth === option} onChange={() => set({ auth: option })} />
-              {t(`ibmMqSource.auth.${option}`)}
+              <input type="radio" name="broker-auth" value={option} checked={auth === option} onChange={() => set({ auth: option })} />
+              {t(`brokerSource.auth.${option}`)}
             </label>
           ))}
         </div>
-        <span className="field__hint">{t('ibmMqSource.auth.hint')}</span>
+        <span className="field__hint">{t(labels.authHint)}</span>
       </div>
       {auth === 'password' ? (
         <>
-          {text('user', 'ibmMqSource.user')}
+          <TextField label="brokerSource.user" value={value.user ?? ''} onChange={(user) => set({ user })} />
           <SecretField
             kind="password"
             value={value.password ?? ''}
@@ -1108,17 +1122,17 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
       ) : (
         <>
           <FileField
-            label="ibmMqSource.certFile"
-            hint="ibmMqSource.certFile.hint"
-            filter="ibmMqSource.certFile.filter"
+            label="brokerSource.certFile"
+            hint="brokerSource.certFile.hint"
+            filter="brokerSource.certFile.filter"
             extensions={['pem', 'crt', 'cer', 'p12', 'pfx']}
             value={value.certFile ?? ''}
             onChange={(certFile) => set({ certFile })}
           />
           <FileField
-            label="ibmMqSource.keyFile"
-            hint="ibmMqSource.keyFile.hint"
-            filter="ibmMqSource.keyFile.filter"
+            label="brokerSource.keyFile"
+            hint="brokerSource.keyFile.hint"
+            filter="brokerSource.keyFile.filter"
             extensions={['pem', 'key']}
             value={value.keyFile ?? ''}
             onChange={(keyFile) => set({ keyFile })}
@@ -1126,7 +1140,7 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
           <SecretField
             kind="passphrase"
             value={value.passphrase ?? ''}
-            hint={stored ? 'signIn.passphrase.stored' : 'ibmMqSource.passphrase.hint'}
+            hint={stored ? 'signIn.passphrase.stored' : 'brokerSource.passphrase.hint'}
             onChange={(passphrase) => set({ passphrase })}
           />
         </>
@@ -1138,10 +1152,40 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
   )
 }
 
-/** Where an IBM MQ Source's node is: its queue manager, then its Queue's name. */
-function queuePath({ queueManager }: IbmMqSourceInfo, path: SourcePath) {
-  if (!path) return queueManager
-  return `${queueManager}: ${queueNameOf(path) ?? t('messageGroup.queues')}`
+/** The queue manager an IBM MQ Source shows, the mqweb server it's reached through, and how to sign in to it. */
+function IbmMqFields(props: FieldsProps<IbmMqSettings>) {
+  const { value, onChange } = props
+  return (
+    <BrokerFields {...props} labels={{ host: 'ibmMqSource.host', hostHint: 'ibmMqSource.host.hint', authHint: 'ibmMqSource.auth.hint' }}>
+      {/* A new Source is named after its queue manager. */}
+      <TextField
+        label="ibmMqSource.queueManager"
+        value={value.queueManager}
+        onChange={(queueManager) => onChange({ ...value, queueManager, name: nameFollowing(value.name, value.queueManager.trim(), queueManager.trim()) })}
+      />
+    </BrokerFields>
+  )
+}
+
+/** The Message VPN a Solace Source shows, the SEMP address it's reached through, and how to sign in to it. */
+function SolaceFields(props: FieldsProps<SolaceSettings>) {
+  const { value, onChange } = props
+  return (
+    <BrokerFields {...props} labels={{ host: 'solaceSource.host', hostHint: 'solaceSource.host.hint', authHint: 'solaceSource.auth.hint' }}>
+      {/* A new Source is named after its Message VPN. */}
+      <TextField
+        label="solaceSource.messageVpn"
+        value={value.messageVpn}
+        onChange={(messageVpn) => onChange({ ...value, messageVpn, name: nameFollowing(value.name, value.messageVpn.trim(), messageVpn.trim()) })}
+      />
+    </BrokerFields>
+  )
+}
+
+/** Where a Message Source's node is: `broker`, the part of its broker the Source shows, then its Queue's name. */
+function queuePath(broker: string, path: SourcePath) {
+  if (!path) return broker
+  return `${broker}: ${queueNameOf(path) ?? t('messageGroup.queues')}`
 }
 
 /** Where a Source path is in its bucket, as an `s3://` URL. */
@@ -1163,6 +1207,36 @@ function containerPath({ context, namespace, workloadName, path: folder }: Kuber
   if (!pod) return `${context}: ${namespace}/${workloadName} ${folder}`
   return `${context}: ${namespace}/${pod} ${[folder === '/' ? '' : folder, ...rest].join('/') || '/'}`
 }
+
+/** The settings every Message Source has, not filled in yet. */
+const blankBroker = () => ({
+  name: '',
+  host: '',
+  auth: 'password' as const,
+  user: '',
+  password: '',
+  certFile: '',
+  keyFile: '',
+  passphrase: '',
+  verifyTls: true,
+  caBundlePath: '',
+  proxyUrl: ''
+})
+
+/** An existing Message Source's: all but the password or passphrase, which the renderer never has: left blank, the stored one stays. */
+const brokerSettingsOf = ({ name, host, auth, user, certFile, keyFile, verifyTls, caBundlePath, proxyUrl }: IbmMqSourceInfo | SolaceSourceInfo) => ({
+  name,
+  host,
+  auth,
+  user,
+  password: '',
+  certFile,
+  keyFile,
+  passphrase: '',
+  verifyTls,
+  caBundlePath,
+  proxyUrl
+})
 
 export const sourceTypeUi: SourceTypeUis = {
   local: {
@@ -1353,39 +1427,19 @@ export const sourceTypeUi: SourceTypeUis = {
     label: 'sourceType.ibmMq',
     hint: 'sourceType.ibmMq.hint',
     Icon: IbmMqIcon,
-    blank: () => ({
-      type: 'ibmMq',
-      name: '',
-      host: '',
-      queueManager: '',
-      auth: 'password',
-      user: '',
-      password: '',
-      certFile: '',
-      keyFile: '',
-      passphrase: '',
-      verifyTls: true,
-      caBundlePath: '',
-      proxyUrl: ''
-    }),
-    // Everything but the password or passphrase, which the renderer never has: left blank, the stored one stays.
-    settingsOf: ({ name, host, queueManager, auth, user, certFile, keyFile, verifyTls, caBundlePath, proxyUrl }) => ({
-      type: 'ibmMq',
-      name,
-      host,
-      queueManager,
-      auth,
-      user,
-      password: '',
-      certFile,
-      keyFile,
-      passphrase: '',
-      verifyTls,
-      caBundlePath,
-      proxyUrl
-    }),
-    fullPath: queuePath,
+    blank: () => ({ type: 'ibmMq', queueManager: '', ...blankBroker() }),
+    settingsOf: (source) => ({ type: 'ibmMq', queueManager: source.queueManager, ...brokerSettingsOf(source) }),
+    fullPath: ({ queueManager }: IbmMqSourceInfo, path) => queuePath(queueManager, path),
     Fields: IbmMqFields
+  },
+  solace: {
+    label: 'sourceType.solace',
+    hint: 'sourceType.solace.hint',
+    Icon: SolaceIcon,
+    blank: () => ({ type: 'solace', messageVpn: '', ...blankBroker() }),
+    settingsOf: (source) => ({ type: 'solace', messageVpn: source.messageVpn, ...brokerSettingsOf(source) }),
+    fullPath: ({ messageVpn }: SolaceSourceInfo, path) => queuePath(messageVpn, path),
+    Fields: SolaceFields
   }
 }
 

@@ -141,6 +141,18 @@ export const IbmMqIcon = () => (
   </svg>
 )
 
+/** A hub with Messages going out to all around it, for Solace PubSub+ (never Solace's logo). */
+export const SolaceIcon = () => (
+  <svg {...base}>
+    <circle cx="8" cy="8" r="2.25" />
+    <path d="M8 5.75V3.5M8 12.5v-2.25M5.75 8H3.5M12.5 8h-2.25" />
+    <circle cx="8" cy="2.25" r="1" />
+    <circle cx="8" cy="13.75" r="1" />
+    <circle cx="2.25" cy="8" r="1" />
+    <circle cx="13.75" cy="8" r="1" />
+  </svg>
+)
+
 /** Items lined up in a tray open at its end, for a Queue. */
 export const QueueIcon = () => (
   <svg {...base}>

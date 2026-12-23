@@ -14,6 +14,7 @@ export type SourceTypeId =
   | 'cloudwatchLogs'
   | 'systemdJournal'
   | 'ibmMq'
+  | 'solace'
 
 /** Every Source Type, in the default order of its sidebar group. */
 export const sourceTypeIds: readonly SourceTypeId[] = [
@@ -26,7 +27,8 @@ export const sourceTypeIds: readonly SourceTypeId[] = [
   'dockerLogs',
   'cloudwatchLogs',
   'systemdJournal',
-  'ibmMq'
+  'ibmMq',
+  'solace'
 ]
 
 export interface NewLocalSource {
@@ -235,22 +237,18 @@ export interface NewSystemdJournalSource {
 }
 
 /**
- * How an IBM MQ Source signs in to mqweb: a username and password, or a client certificate, which mqweb maps to a user.
+ * How a Message Source signs in to its broker's management API: a username and password, or a client certificate, which
+ * the broker maps to a user.
  */
-export type MqAuth = 'password' | 'certificate'
+export type BrokerAuth = 'password' | 'certificate'
 
-export interface NewIbmMqSource {
-  type: 'ibmMq'
+/** How a Message Source reaches its broker's management API and signs in to it, whatever its Source Type. */
+interface NewBrokerSource {
   name: string
-  /**
-   * The mqweb server's address, e.g. `https://mq.internal:9443`; https is assumed without a scheme. The path of its REST
-   * API or console (`/ibmmq/…`) is dropped, but one before it, as a reverse proxy may add, is kept.
-   */
+  /** The address the API is served at, e.g. `https://mq.internal:9443`; https is assumed without a scheme. */
   host: string
-  /** The one queue manager whose Queues the Source shows, e.g. `QM1`. */
-  queueManager: string
   /** How the Source signs in: `password` unless given. */
-  auth?: MqAuth
+  auth?: BrokerAuth
   /** Signing in with a password: the user, needed then, ignored otherwise. */
   user?: string
   /**
@@ -264,7 +262,7 @@ export interface NewIbmMqSource {
   keyFile?: string
   /** The passphrase of the private key or PKCS #12 file, if it's encrypted, kept like a password; blank or left out when editing keeps it. */
   passphrase?: string
-  /** Whether mqweb's TLS certificate is checked; on unless turned off. */
+  /** Whether the server's TLS certificate is checked; on unless turned off. */
   verifyTls?: boolean
   /** A PEM file of CA certificates trusted as well as the OS trust store; none when blank or left out. */
   caBundlePath?: string
@@ -272,6 +270,26 @@ export interface NewIbmMqSource {
   proxyUrl?: string
   /** The Environment the Source is labelled with; unlabelled when left out. */
   environmentId?: string
+}
+
+/**
+ * Its `host` is the mqweb server's address: the path of its REST API or console (`/ibmmq/…`) is dropped, but one before
+ * it, as a reverse proxy may add, is kept.
+ */
+export interface NewIbmMqSource extends NewBrokerSource {
+  type: 'ibmMq'
+  /** The one queue manager whose Queues the Source shows, e.g. `QM1`. */
+  queueManager: string
+}
+
+/**
+ * Its `host` is the address the broker serves SEMP at, and its user a management one, not a client username: the path of
+ * SEMP (`/SEMP/…`) is dropped, but one before it, as a reverse proxy may add, is kept.
+ */
+export interface NewSolaceSource extends NewBrokerSource {
+  type: 'solace'
+  /** The one Message VPN whose Queues the Source shows, e.g. `default`. */
+  messageVpn: string
 }
 
 /** The kinds of Workload a Kubernetes Files Source can browse: those whose pods run for good. */
@@ -332,6 +350,7 @@ export type NewSource =
   | NewCloudWatchLogsSource
   | NewSystemdJournalSource
   | NewIbmMqSource
+  | NewSolaceSource
 
 /** How many of a log's last lines a log view fetches and keeps: a number of lines, or all of them. */
 export type LastNLines = number | 'all'
@@ -479,12 +498,10 @@ export interface SystemdJournalSourceInfo extends SourceIdentity {
   passwordSet: boolean
 }
 
-export interface IbmMqSourceInfo extends SourceIdentity {
-  type: 'ibmMq'
-  /** Normalised: a URL with its scheme, without mqweb's own path or a trailing '/'. */
+interface BrokerSourceInfo extends SourceIdentity {
+  /** Normalised: a URL with its scheme, without the API's own path or a trailing '/'. */
   host: string
-  queueManager: string
-  auth: MqAuth
+  auth: BrokerAuth
   /** Blank when signing in with a certificate. */
   user: string
   /** Whether a password is stored, signing in with one; the password itself never leaves the core. */
@@ -500,6 +517,16 @@ export interface IbmMqSourceInfo extends SourceIdentity {
   caBundlePath: string
   /** Normalised: a URL with its scheme; blank to follow HTTPS_PROXY / NO_PROXY. */
   proxyUrl: string
+}
+
+export interface IbmMqSourceInfo extends BrokerSourceInfo {
+  type: 'ibmMq'
+  queueManager: string
+}
+
+export interface SolaceSourceInfo extends BrokerSourceInfo {
+  type: 'solace'
+  messageVpn: string
 }
 
 export interface KubernetesFilesSourceInfo extends SourceIdentity {
@@ -523,6 +550,7 @@ export type SourceInfo =
   | CloudWatchLogsSourceInfo
   | SystemdJournalSourceInfo
   | IbmMqSourceInfo
+  | SolaceSourceInfo
 
 /** A context in the user's kubeconfig, as offered when adding a Kubernetes Source. */
 export interface KubeContext {
@@ -855,6 +883,10 @@ export type PodStatus = NodeStatus
 
 /** What a Message Source Type offers beyond what every one has; the sidebar and the Message list show only what it offers. */
 export interface MessageCapabilities {
+  /** Its Queues can be Peeked. */
+  peek: boolean
+  /** It can Follow Topic Subscriptions. */
+  follow: boolean
   /** It tells how many Messages are waiting on its Queues. */
   queueDepth: boolean
   /** Its Messages tell when they were put on their Queue. */
@@ -886,6 +918,8 @@ export interface QueueNode {
   depth?: number
   /** Set on a Dead-letter Queue. */
   deadLetter?: true
+  /** Set when its Source can't Peek its Queues: opening it says why. */
+  unpeekable?: true
 }
 
 /** The path of the Queue named `name` in a Message Source's tree: its name escaped, as one may hold a '/'. */
@@ -1424,7 +1458,7 @@ export type CoreErrorCode =
   | 'NO_JOURNAL'
   | 'QUEUE_MANAGER_REQUIRED'
   | 'QUEUE_MANAGER_NOT_FOUND'
-  /** An IBM MQ Source signing in with a password, without a user. */
+  /** A Message Source signing in with a password, without a user. */
   | 'USERNAME_REQUIRED'
   | 'CERTIFICATE_REQUIRED'
   /** A client certificate, or its private key, that's missing, unreadable, or not one. */
@@ -1439,6 +1473,14 @@ export type CoreErrorCode =
   | 'PEEK_NOT_PERMITTED'
   /** An IBM MQ installation from before mqweb could Peek; the message says which version it is. */
   | 'PEEK_UNSUPPORTED'
+  | 'MESSAGE_VPN_REQUIRED'
+  | 'MESSAGE_VPN_NOT_FOUND'
+  /** A server that answered, but isn't a Solace broker's SEMP v2. */
+  | 'NOT_SEMP'
+  /** A Solace management user who signed in, but may not read the Message VPN; the message is SEMP's. */
+  | 'SEMP_ACCESS_REQUIRED'
+  /** Peeking a Solace Queue, which takes Solace's messaging client. */
+  | 'SOLACE_CLIENT_REQUIRED'
   /** A Queue whose Messages can't be Peeked for what it is, like MQ's remote and model queues. */
   | 'QUEUE_NOT_PEEKABLE'
   /** A Queue set to let nothing read its Messages, like an MQ queue with GET(DISABLED). */
