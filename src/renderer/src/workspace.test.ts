@@ -28,6 +28,7 @@ import {
   isSameMessage,
   markLogStreamGone,
   markMessageGone,
+  offersPretty,
   showPayload,
   markPodGone,
   moveTab,
@@ -568,6 +569,22 @@ describe('a Message’s tab', () => {
   it('isn’t given an encoding of a payload it no longer shows', () => {
     const reread = reopenTab(opened, 'm', { ...message('a'), payload: { ...payload, bytes: 'dHdv' } })
     expect(showPayload(reread, 'm', { ...payload, encoding: 'latin1' })).toEqual(reread)
+  })
+
+  it('offers pretty-printing only of JSON and XML', () => {
+    const offers = (payload: OpenedMessage['payload']) => offersPretty({ ...message('a'), payload })
+    expect(offers({ ...payload, language: 'json' })).toBe(true)
+    expect(offers({ ...payload, language: 'xml' })).toBe(true)
+    expect(offers(payload)).toBe(false)
+    expect(offers({ state: 'hex', size: 1, content: '', shownLength: 1, bytes: 'AA==' })).toBe(false)
+    expect(offers({ state: 'unreadable', message: '' })).toBe(false)
+  })
+
+  it('goes from hex to text and back, and stays asked to be pretty-printed when read again', () => {
+    const hex = { state: 'hex' as const, size: 4, content: '5a 6f', shownLength: 4, bytes: payload.bytes }
+    expect(shownIn(showPayload(opened, 'm', hex))).toMatchObject({ file: { payload: hex } })
+    expect(shownIn(showPayload(showPayload(opened, 'm', hex), 'm', payload))).toMatchObject({ file: { payload } })
+    expect(shownIn(reopenTab(opened, 'm', message('a'), { pretty: true }))).toMatchObject({ openAs: { pretty: true } })
   })
 
   it('shows its payload in another encoding, still gone if it was', () => {

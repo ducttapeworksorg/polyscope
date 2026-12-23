@@ -67,6 +67,18 @@ export function detectEncoding(bytes: Uint8Array): TextEncoding | null {
   }
 }
 
+/** The control characters text has no use for: any but backspaces, tabs, line and page breaks, and escapes. */
+const unprinted = /[\u0000-\u0007\u000e-\u001a\u001c-\u001f]/
+
+/**
+ * Text encoding of bytes that have no name to go by, as detectEncoding tells it; null for binary, which a short payload
+ * may be without a NUL byte: any other control character near its start says so too.
+ */
+export function detectPayloadEncoding(bytes: Uint8Array): TextEncoding | null {
+  const encoding = detectEncoding(bytes)
+  return encoding && unprinted.test(decode(bytes.subarray(0, binarySniffLength), encoding)) ? null : encoding
+}
+
 /** Whether bytes could be UTF-8, a character cut short at their end aside. */
 const couldBeUtf8 = (bytes: Uint8Array) => {
   try {

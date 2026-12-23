@@ -1072,7 +1072,12 @@ export interface PayloadText {
   contentType?: string
   /** Set when `content` is pretty-printed, as decodePayload was asked: not how its bytes have it. */
   pretty?: true
+  /** Set when it was to be pretty-printed but isn't well-formed: `content` is as its bytes have it. */
+  notWellFormed?: true
 }
+
+/** Whether a Message's payload in `language` can be pretty-printed, if it's well-formed. */
+export const canPrettyPrint = (language: LanguageId): language is 'json' | 'xml' => language === 'json' || language === 'xml'
 
 /** A Message's binary payload, as a hex dump like a HexFile's. */
 export interface PayloadHex extends Pick<PayloadText, 'size' | 'bytes' | 'contentType'> {
@@ -1743,8 +1748,8 @@ export interface CoreApi {
   openMessage(sourceId: string, path: SourcePath, messageId: string, options?: Pick<OpenOptions, 'encoding'>): Promise<OpenedMessage>
   /**
    * An opened Message's payload decoded as `encoding`, or as detected (hex, if it's binary) when left out, without asking its broker again.
-   * With `pretty`, JSON or XML has its whitespace, and nothing else, rearranged to read easily; what isn't well-formed
-   * JSON or XML comes back as it is, without its `pretty` set.
+   * With `pretty`, JSON or XML has its whitespace, and nothing else, rearranged to read easily, or comes back as it
+   * is, with `notWellFormed` set, if it can't be; any other payload comes back as it is.
    */
   decodePayload(payload: Pick<PayloadText, 'bytes' | 'contentType'>, encoding?: TextEncoding, options?: { pretty?: boolean }): Promise<ShownPayload>
   /** Remembers the "First N Messages" for a Source's Message lists; null forgets it, going back to the Settings default. */

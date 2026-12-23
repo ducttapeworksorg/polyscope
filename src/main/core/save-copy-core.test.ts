@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MessageProperties, SaveCopyEvent } from '@shared/core-api'
+import type { MessageCopy, MessageProperties, SaveCopyEvent } from '@shared/core-api'
 import { createCore, type Core } from './core'
 import { largeFileReading } from './large-file'
 
@@ -181,6 +181,32 @@ describe('saving a copy of a Message', () => {
 
     expect(await outcome(saveId)).toMatchObject({ state: 'failed', code: 'SAVE_UNWRITABLE' })
     expect(await readdir(saves)).toEqual(['order-1.txt.properties.json'])
+  })
+
+  it('keeps the properties saved before when the payload can’t be put in place', async () => {
+    await mkdir(join(saves, 'order-1.txt', 'in-the-way'), { recursive: true })
+    await writeFile(join(saves, 'order-1.txt.properties.json'), 'before')
+
+    const { saveId } = await core.saveMessageCopy({ bytes: 'eA==', properties }, join(saves, 'order-1.txt'))
+
+    expect(await outcome(saveId)).toMatchObject({ state: 'failed', code: 'SAVE_UNWRITABLE' })
+    expect(await readFile(join(saves, 'order-1.txt.properties.json'), 'utf8')).toBe('before')
+    expect((await readdir(saves)).sort()).toEqual(['order-1.txt', 'order-1.txt.properties.json'])
+  })
+
+  it('replaces the properties saved before along with the payload', async () => {
+    await writeFile(join(saves, 'order-1.txt.properties.json'), 'before')
+    const { saveId } = await core.saveMessageCopy({ bytes: 'eA==', properties }, join(saves, 'order-1.txt'))
+    expect(await outcome(saveId)).toMatchObject({ state: 'saved' })
+    expect(JSON.parse(await readFile(join(saves, 'order-1.txt.properties.json'), 'utf8'))).toMatchObject({ id: 'order-1' })
+    expect((await readdir(saves)).sort()).toEqual(['order-1.txt', 'order-1.txt.properties.json'])
+  })
+
+  it('refuses what isn’t a Message', async () => {
+    for (const copy of [null, {}, { bytes: 1 }, { bytes: '', properties: 'x' }]) {
+      await expect(core.saveMessageCopy(copy as unknown as MessageCopy, join(saves, 'm'))).rejects.toMatchObject({ code: 'UNKNOWN' })
+    }
+    expect(await readdir(saves)).toEqual([])
   })
 
   it('refuses a place to save to that isn’t an absolute path', async () => {

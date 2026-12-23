@@ -20,7 +20,7 @@ import type {
   SourceInfo,
   SourcePath
 } from '@shared/core-api'
-import { followableSourceTypes, kubernetesEventsCapabilities, kubernetesEventsOf, kubernetesEventsPath, kubernetesEventsRowOf, kubernetesPodEventsOf } from '@shared/core-api'
+import { canPrettyPrint, followableSourceTypes, kubernetesEventsCapabilities, kubernetesEventsOf, kubernetesEventsPath, kubernetesEventsRowOf, kubernetesPodEventsOf } from '@shared/core-api'
 import { t } from './i18n'
 import type { LogLevel } from './log-level'
 import type { SinceChoice } from './since'
@@ -547,11 +547,7 @@ export const isSameMessage = (shown: OpenedMessage, read: OpenedMessage) =>
   !shown.idShared || bytesOf(shown) === bytesOf(read)
 
 /** Whether a Message's payload is of a kind that can be pretty-printed: JSON or XML. */
-export const offersPretty = ({ payload }: OpenedMessage) => payload.state === 'read' && (payload.language === 'json' || payload.language === 'xml')
-
-/** Whether a Message's tab was asked to pretty-print a payload that couldn't be, not being well-formed. */
-export const prettyFailed = ({ file, openAs }: Pick<OpenTab, 'file' | 'openAs'>) =>
-  file.view === 'message' && openAs?.pretty === true && offersPretty(file) && file.payload.state === 'read' && !file.payload.pretty
+export const offersPretty = ({ payload }: OpenedMessage) => payload.state === 'read' && canPrettyPrint(payload.language)
 
 /** The text the editor shows of a file open in it, or of a Message, with its encoding and detected language; undefined for anything else. */
 export const editorTextOf = (file: TabContent): Pick<PayloadText, 'content' | 'encoding' | 'language'> | undefined =>
