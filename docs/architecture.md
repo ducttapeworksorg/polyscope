@@ -31,7 +31,7 @@ Related reading:
 
 ## At a glance
 
-Polyscope is a read-only viewer for files and logs from several kinds of backend: local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside Kubernetes pods, and the logs of Kubernetes and Docker containers, CloudWatch Logs and systemd's journal. It ships in two forms that share almost all their code:
+Polyscope is a read-only viewer for files, logs and message brokers' Queues from several kinds of backend: local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside Kubernetes pods, and the logs of Kubernetes and Docker containers, CloudWatch Logs and systemd's journal, and IBM MQ queue managers. It ships in two forms that share almost all their code:
 
 - **The desktop app**: an Electron app for Windows, macOS and Linux.
 - **The Extension Copy**: a VS Code extension that runs the same core and the same UI components inside VS Code (ADR 0005).
@@ -54,7 +54,7 @@ flowchart TB
   end
   Core["Core — src/main/core<br/>Sources, Follows, Large Files, settings, secrets"]
   Shared["Shared contract — src/shared<br/>CoreApi, types, settings rules"]
-  Backends[("Local disk · SSH servers · S3 · Azure Blob · Kubernetes API · Docker Engine · CloudWatch Logs · journalctl")]
+  Backends[("Local disk · SSH servers · S3 · Azure Blob · Kubernetes API · Docker Engine · CloudWatch Logs · journalctl · IBM MQ's mqweb")]
 
   App --> Preload --> Main --> Core
   Ext --> PostMsg --> ExtHost --> Core
@@ -184,6 +184,7 @@ flowchart TB
   subgraph Abstractions["Backend contracts"]
     FS["FileSource interface<br/>listChildren · stat · read(range)"]
     LS["LogSource interface<br/>listChildren · readLog · followLog · containerInstance"]
+    MS["MessageSource interface<br/>listPage"]
   end
 
   subgraph Impl["Source Type implementations"]
@@ -197,6 +198,7 @@ flowchart TB
     DL["docker-log-source<br/>Docker Engine API"]
     CW["cloudwatch-log-source<br/>AWS SDK"]
     JL["journal-log-source<br/>journalctl, systemctl"]
+    MQ["ibm-mq-message-source<br/>mqweb's REST API"]
   end
 
   Facade --> Stores
@@ -205,12 +207,14 @@ flowchart TB
   Engines --> LS
   Facade --> FS
   Facade --> LS
+  Facade --> MS
   FS --> Local & SSH & OS & KF
   OS --> S3 & Azure
   LS --> KL
   LS --> DL
   LS --> CW
   LS --> JL
+  MS --> MQ
 ```
 
 #### The façade: `core.ts`
@@ -222,16 +226,17 @@ flowchart TB
 - **Open Large Files, Follows and searches**, by id, so the UI can refer to them in later calls.
 - **Validation**: every input from the UI is checked and normalised here (URLs, namespaces, line counts, encodings…), because the UI is untrusted input as far as the core is concerned.
 
-#### Backend contracts: `FileSource` and `LogSource`
+#### Backend contracts: `FileSource`, `LogSource` and `MessageSource`
 
-Every Source Type implements one of two small interfaces, and the façade and engines only ever talk to those interfaces:
+Every Source Type implements one of three small interfaces, and the façade and engines only ever talk to those interfaces:
 
 - **`FileSource`** (`file-source.ts`): `listChildren(path, cursor?)` (paged), `stat(path)`, `read(path, { offset, length })`, and optionally `foldedChild(path)`. Byte-range reads are the key design choice: they let the core read a file's last lines, sniff its encoding, or page through a multi-gigabyte file without downloading all of it, on every backend.
 - **`LogSource`** (`log-source.ts`): `listChildren` (groups and Log Streams, which may have children of their own; in Kubernetes Logs, groups → Workloads → pods → containers), `logStreamAt`, `readLog` (tail lines, timestamps, Previous Log, Since), `readLogBack` (the last lines before a place it gave, from a Source Type that can read further back, which the façade offers as `readEarlierLog`), `followLog` (a live connection), and `currentRun` (to notice restarts). A Log Source Type declares its `capabilities` (Previous Log, restarts, per-node status, Since) and is only asked for what it declares: the façade refuses a Previous Log or a Since it doesn't have and drops status and restarts it doesn't offer, a Follow without restarts ends with its stream, and the log view and sidebar show only what it offers (ADR 0007). A single Log Stream may narrow that further, saying (in its node and in `logStreamAt`) it has no Previous Log and doesn't restart, never claiming what its Source Type lacks; the façade and Follow check its answer too, so it offers no Previous Log and its run isn't looked at (ADR 0010).
+- **`MessageSource`** (`message-source.ts`): `listPage`, a page of the nodes under one: the root's group of Queues, then the Queues, each with its depth, the Dead-letter Queue marked, and the broker's own system ones left out. Its `capabilities` say whether it tells depths, which the façade drops if not. It only ever Peeks: nothing in it may take, change or publish a Message (ADR 0011).
 
 Paths are Source-relative and `/`-separated, with `''` for the root, whatever the backend. Backends throw `CoreError` with a code, never raw SDK errors.
 
-Each interface has a **contract test suite** (`file-source-contract.ts`, `log-source-contract.ts`) that each implementation runs against its own backend, so they all behave alike. The Log Source suite takes the capabilities the Source Type declares and checks only those, and of a Log Stream only those it doesn't say it lacks; it also runs against an in-memory fake (`fake-log-source.ts`), which the façade's tests stand in for a cluster.
+Each interface has a **contract test suite** (`file-source-contract.ts`, `log-source-contract.ts`, `message-source-contract.ts`) that each implementation runs against its own backend, so they all behave alike. The Log Source suite takes the capabilities the Source Type declares and checks only those, and of a Log Stream only those it doesn't say it lacks; it also runs against an in-memory fake (`fake-log-source.ts`), which the façade's tests stand in for a cluster. The Message Source suite works the same way, with its own fake (`fake-message-source.ts`).
 
 #### Source Type implementations
 
@@ -246,8 +251,9 @@ Each interface has a **contract test suite** (`file-source-contract.ts`, `log-so
 | Docker Logs | `docker-log-source.ts` | Docker Engine HTTP API over the engine its Docker context reaches (`docker-contexts.ts`: a Unix socket, a named pipe, TCP with the context's TLS material, or an `ssh://` host, where `docker-ssh.ts` runs `docker system dial-stdio` on channels of an SSH connection from `ssh-connection.ts`, a few kept open for short requests and one per Follow), its version agreed from `/version`: lists every container, grouped by its Compose labels, inspecting those listed for their Container Status (`container-status.ts`) and restarts, and reads and streams its log, taking apart the frames stdout and stderr are multiplexed into unless it has a TTY. A Follow carries on across restarts, from the end of the last run; a log driver the engine can't read back gives LOG_UNAVAILABLE naming it |
 | systemd Journal | `journal-log-source.ts` | `journalctl` and `systemctl`, with arguments built by Polyscope: a unit's name only once it's checked against systemd's rules, and as an `--unit=` argument. On this machine they're spawned directly, never through a shell; on a host over SSH, they run on exec channels of the Source's one connection (`ssh-connection.ts`, which opens more to the host for commands past its MaxSessions, signed in as an SSH Files Source is; ADR 0006 keeps files on SFTP, but fixed commands may run over exec), each argument single-quoted for the server's shell, and a command is stopped by closing its channel. The tree is the units with entries of their own (`journalctl --field=_SYSTEMD_UNIT`), with their active states from one `systemctl list-units --all` (its JSON output, or its plain one on systemd before 246; none at all if `systemctl` fails). A log is `journalctl --unit --output=json`, each entry a line: its timestamp, its priority as a log level unless notice or info, then its message; a Since is `--since=@<seconds>`, to the start of its second, the last `--lines` of those since it. A Follow is `journalctl --follow --since=@<seconds>`, ended by stopping the process; the journal is continuous across restarts. `journalctl` missing (over SSH, the shell's `not found`, exit 127) gives NO_JOURNAL; its words about insufficient permissions, PERMISSION_DENIED naming the `systemd-journal` and `adm` groups |
 | CloudWatch Logs | `cloudwatch-log-source.ts` | `@aws-sdk/client-cloudwatch-logs`, signing in as S3 does (`aws-sign-in.ts`) and reaching its endpoint through S3's agents (`network-agents.ts`: CA bundle, proxy), and only through the APIs not billed per use (ADR 0008): `DescribeLogGroups` and `DescribeLogStreams` list log groups and their streams a page at a time, newest event first; `GetLogEvents` reads a stream from either end. A log group is a Log Stream with its streams as children: `FilterLogEvents` reads its merged log, its streams' events interleaved by time, each line starting with a short form of its stream's name, back over a recent window that widens until there are enough lines or it reaches the group's start (a span with more than a page of events is halved, its later half read first). Reading further back goes on from the time of the first line read, skipping the lines at that time read already. A Since is each request's start time: it reads back no further than that, and the place it gives to read further back from keeps the Since. Follow polls: each Source has one poller, a round every 2 s asking once for each Followed log (`GetLogEvents` from a stream's forward token, `FilterLogEvents` for a group from its last event's time, dropping events seen already by id, so new streams join in); a throttled round doubles the wait, up to 30 s, and the Follows report themselves slowed until a round goes through. An IAM denial names the `logs:` action it needs (`MISSING_PERMISSION`); an SSO profile whose session has ended, for S3 too, the `aws sso login` to run (`AWS_SSO_LOGIN_REQUIRED`). Names stand in path segments with the division slash (∕) in place of `/` |
+| IBM MQ | `ibm-mq-message-source.ts` + `client-certificate.ts` | The administrative REST API of the queue manager's mqweb server (ADR 0012), over `node:http(s)` with `network-agents.ts`'s agents (CA bundle, proxy, client certificate), signing in with HTTP basic authentication or the certificate. One `GET` lists every queue with its depth, in version 1 of the API, the only one with a list of queues; mqweb doesn't page, so the pages are cut from that list, read again for each first page. The Dead-letter Queue comes from the MQSC command `DISPLAY QMGR DEADQ`, the one `POST` it makes, which changes nothing; an mqweb that can't run it leaves none marked. A missing role is told apart from a refused sign-in by mqweb's own error codes. |
 
-Supporting modules: `kubeconfig.ts` (loads `KUBECONFIG` or `~/.kube/config`), `kubernetes-api.ts` (shared API helpers and error mapping), `pod-status.ts` (Pod Status and Ready Count), `container-status.ts` (Container Status, and a Docker container's current run), `docker-contexts.ts` (the Docker CLI's contexts, and the engine a context or `DOCKER_HOST` reaches), `rbac.ts`, `aws-profiles.ts`, `aws-sign-in.ts`, `proxy-env.ts`, `network-errors.ts`, `network-agents.ts` (the agents S3, Azure Blob Storage and CloudWatch Logs requests go out through: a CA bundle trusted, and a Source's proxy, or else the one `proxy-env.ts` reads from the environment for each request's host, as kubeconfig's clusters are reached; and direct ones, for Azure's managed identity endpoints).
+Supporting modules: `kubeconfig.ts` (loads `KUBECONFIG` or `~/.kube/config`), `kubernetes-api.ts` (shared API helpers and error mapping), `pod-status.ts` (Pod Status and Ready Count), `container-status.ts` (Container Status, and a Docker container's current run), `docker-contexts.ts` (the Docker CLI's contexts, and the engine a context or `DOCKER_HOST` reaches), `rbac.ts`, `aws-profiles.ts`, `aws-sign-in.ts`, `proxy-env.ts`, `network-errors.ts`, `network-agents.ts` (the agents S3, Azure Blob Storage, CloudWatch Logs and IBM MQ requests go out through: a CA bundle trusted, and a Source's proxy, or else the one `proxy-env.ts` reads from the environment for each request's host, as kubeconfig's clusters are reached; and direct ones, for Azure's managed identity endpoints).
 
 `object-store-file-source.ts` is a `FileSource` built on any store keeping objects by key: it shows key prefixes up to a `/` as folders, pages listings, and lists an object and a prefix sharing a name as a file and a folder. S3 and Azure Blob Storage each adapt their SDK to its small `ObjectStore` interface.
 
@@ -480,7 +486,7 @@ The three `tsconfig.*.json` projects enforce most of this: `tsconfig.web.json` (
 | Sources and group order | Core (`registry-store`) | `sources.json` in the data folder | Yes |
 | Environments | Core (`environment-store`) | `environments.json` | Yes |
 | Settings | Core (`settings-store`) | `settings.json` | Yes |
-| Secrets (S3 and CloudWatch Logs secret keys, Azure Blob Storage connection strings and SASs, SSH key passphrases and passwords) | Core (`secret-store`) | `secrets.json`, encrypted with `safeStorage`; VS Code `SecretStorage` in the extension | Yes |
+| Secrets (S3 and CloudWatch Logs secret keys, Azure Blob Storage connection strings and SASs, SSH key passphrases and passwords, IBM MQ passwords and client certificate passphrases) | Core (`secret-store`) | `secrets.json`, encrypted with `safeStorage`; VS Code `SecretStorage` in the extension | Yes |
 | Large File cache | Core (`large-file-cache`) | `large-file-cache/` in the data folder, LRU-capped by `cacheSizeCap` | Yes (reused if the file hasn't changed) |
 | App log | Host (`app-log.ts`) | `logs/` in the data folder | Yes, rotated |
 | Connections, Follows, open Large Files | Core, in memory | — | No: every Source starts Disconnected |
@@ -503,7 +509,7 @@ Failures *inside* a tree are data, not exceptions: `expand` returns an `ErrorNod
 
 ## Security model
 
-- **Read-only.** No `FileSource` or `LogSource` method writes. The Kubernetes Files shell scripts only read (`stat`, `dd`, `ls`-like loops).
+- **Read-only.** No `FileSource`, `LogSource` or `MessageSource` method writes. The Kubernetes Files shell scripts only read (`stat`, `dd`, `ls`-like loops).
 - **A locked-down renderer.** `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`. Navigation and pop-ups are blocked. The renderer can only call what `window.polyscope` exposes, and the core validates every argument it gets.
 - **Secrets stay in the core**, encrypted at rest by the OS. On Linux without a keyring, `safeStorage` falls back to obfuscation, and the UI warns about it (`secretStorageIsWeak`).
 - **Webview Content Security Policy.** The extension's webviews load only their own bundle, with a nonce (`webview-page.ts`).
@@ -543,12 +549,12 @@ flowchart LR
 | --- | --- | --- | --- |
 | Unit | Vitest | `src/**/*.test.ts` beside the code | Pure logic: `workspace.ts`, `follow-feed`, line highlighting, redaction, update decisions, pod status… |
 | Core integration | Vitest | `src/main/core/*.test.ts` | The core through `createCore()`, against a temp folder. Fake time and fake backends where needed |
-| Backend contract | Vitest | `file-source-contract.ts`, `log-source-contract.ts` | The same suite run against every `FileSource`/`LogSource` implementation |
-| Real backends | Vitest | `s3-*.test.ts`, `azure-blob-*.test.ts`, `kubernetes-*.test.ts`, `ssh-*.test.ts`, `docker-*.test.ts`, `journal-*.test.ts`, `systemd-journal-*.test.ts` | Against RustFS, Azurite, kind, OpenSSH's `sshd`, the runner's Docker engine and its systemd journal in CI. Skipped unless `POLYSCOPE_TEST_*` variables are set; the SSH, Docker and journal tests run against in-process stand-ins then, and CloudWatch Logs' always do |
+| Backend contract | Vitest | `file-source-contract.ts`, `log-source-contract.ts`, `message-source-contract.ts` | The same suite run against every `FileSource`/`LogSource`/`MessageSource` implementation |
+| Real backends | Vitest | `s3-*.test.ts`, `azure-blob-*.test.ts`, `kubernetes-*.test.ts`, `ssh-*.test.ts`, `docker-*.test.ts`, `journal-*.test.ts`, `systemd-journal-*.test.ts`, `ibm-mq-*.test.ts` | Against RustFS, Azurite, kind, OpenSSH's `sshd`, the runner's Docker engine and its systemd journal, and IBM's MQ developer image in CI. Skipped unless `POLYSCOPE_TEST_*` variables are set; the SSH, Docker, journal and IBM MQ tests run against in-process stand-ins then, and CloudWatch Logs' always do |
 | Desktop end-to-end | Playwright (Electron) | `tests/smoke/` | Drives the built app |
 | Extension end-to-end | `@vscode/test-electron` | `tests/extension/` | Drives a real VS Code, in both `ownViewer` modes, and again after a simulated reload |
 
-Because the core has no Electron dependency, most behaviour is tested by calling `createCore()` directly in Node. That's the fastest place to test it and where a new test usually belongs. `kubernetes-test-api-server.ts`, `ssh-test-server.ts`, `docker-test-engine.ts`, `cloudwatch-test-endpoint.ts`, `journal-test-host.ts` and `test-network.ts` provide local stand-ins where a real backend isn't needed.
+Because the core has no Electron dependency, most behaviour is tested by calling `createCore()` directly in Node. That's the fastest place to test it and where a new test usually belongs. `kubernetes-test-api-server.ts`, `ssh-test-server.ts`, `docker-test-engine.ts`, `cloudwatch-test-endpoint.ts`, `journal-test-host.ts`, `mqweb-test-server.ts` and `test-network.ts` provide local stand-ins where a real backend isn't needed.
 
 ## Where does it go?
 
@@ -556,7 +562,7 @@ Because the core has no Electron dependency, most behaviour is tested by calling
 | --- | --- |
 | Add or change something the UI asks the core to do | A method on `CoreApi` + `coreMethods` (`src/shared/core-api.ts`), its implementation in `core.ts`, a wrapper in `core-client.ts` |
 | Push something new from the core to the UI | `CoreEvents` (shared), the core, `forwardCoreEvents` (`ipc.ts`), `PolyscopeBridge` + preload, and `BridgeEvents` + `host.ts`/`webview.ts` for the extension |
-| Support a new kind of backend | A `FileSource` or `LogSource` implementation in `src/main/core` (see below) |
+| Support a new kind of backend | A `FileSource`, `LogSource` or `MessageSource` implementation in `src/main/core` (see below) |
 | Change how files are decoded, decompressed or detected | `src/main/core/file-content.ts` |
 | Change Large File paging, caching or search | `large-file*.ts`, `line-index.ts` |
 | Change Follow behaviour | `log-follow.ts` (Log Streams), `file-follow.ts` (files) |
@@ -576,7 +582,7 @@ Because the core has no Electron dependency, most behaviour is tested by calling
 This is the most common way the architecture grows, and it touches every layer:
 
 1. **Shared contract** (`src/shared/core-api.ts`): add the id to `SourceTypeId` and `sourceTypeIds`, a `New…Source` input type to the `NewSource` union, a `…SourceInfo` to `SourceInfo`, and any new error codes. Add it to `followableSourceTypes` if its files grow.
-2. **Backend** (`src/main/core/<name>-file-source.ts` or `-log-source.ts`): implement `FileSource` or `LogSource`, throwing `CoreError`s. Run the contract suite against it in a `*.test.ts`.
+2. **Backend** (`src/main/core/<name>-file-source.ts`, `-log-source.ts` or `-message-source.ts`): implement `FileSource`, `LogSource` or `MessageSource`, throwing `CoreError`s. Run the contract suite against it in a `*.test.ts`.
 3. **Core façade** (`core.ts`): validate and normalise its settings (`targetOf`, `validate`, `withDefaults`), build its backend in `open()`, and keep any secret in the secret store.
 4. **Persistence** (`registry-store.ts`): make sure saved Sources of the new type load (and migrate, if the format changes).
 5. **UI** (`src/renderer/src/source-types.tsx`): add a `SourceTypeUi` entry with its label, icon, blank settings, `Fields` component and `fullPath`. Add its strings and error messages to `en.ts`.

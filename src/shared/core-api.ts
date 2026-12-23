@@ -13,6 +13,7 @@ export type SourceTypeId =
   | 'dockerLogs'
   | 'cloudwatchLogs'
   | 'systemdJournal'
+  | 'ibmMq'
 
 /** Every Source Type, in the default order of its sidebar group. */
 export const sourceTypeIds: readonly SourceTypeId[] = [
@@ -24,7 +25,8 @@ export const sourceTypeIds: readonly SourceTypeId[] = [
   'kubernetesLogs',
   'dockerLogs',
   'cloudwatchLogs',
-  'systemdJournal'
+  'systemdJournal',
+  'ibmMq'
 ]
 
 export interface NewLocalSource {
@@ -232,6 +234,46 @@ export interface NewSystemdJournalSource {
   environmentId?: string
 }
 
+/**
+ * How an IBM MQ Source signs in to mqweb: a username and password, or a client certificate, which mqweb maps to a user.
+ */
+export type MqAuth = 'password' | 'certificate'
+
+export interface NewIbmMqSource {
+  type: 'ibmMq'
+  name: string
+  /**
+   * The mqweb server's address, e.g. `https://mq.internal:9443`; https is assumed without a scheme. The path of its REST
+   * API or console (`/ibmmq/…`) is dropped, but one before it, as a reverse proxy may add, is kept.
+   */
+  host: string
+  /** The one queue manager whose Queues the Source shows, e.g. `QM1`. */
+  queueManager: string
+  /** How the Source signs in: `password` unless given. */
+  auth?: MqAuth
+  /** Signing in with a password: the user, needed then, ignored otherwise. */
+  user?: string
+  /**
+   * Signing in with a password: goes into the OS keychain and never comes back out of the core. Blank or left out when
+   * editing keeps the stored one.
+   */
+  password?: string
+  /** Signing in with a certificate: the file holding it, needed then: PEM, or PKCS #12 (`.p12`, `.pfx`) with its private key. */
+  certFile?: string
+  /** Signing in with a PEM certificate: its private key's PEM file; when blank or left out, the key is in `certFile` too. */
+  keyFile?: string
+  /** The passphrase of the private key or PKCS #12 file, if it's encrypted, kept like a password; blank or left out when editing keeps it. */
+  passphrase?: string
+  /** Whether mqweb's TLS certificate is checked; on unless turned off. */
+  verifyTls?: boolean
+  /** A PEM file of CA certificates trusted as well as the OS trust store; none when blank or left out. */
+  caBundlePath?: string
+  /** A proxy for this Source alone, e.g. `http://proxy.corp:3128`; when blank or left out, HTTPS_PROXY / NO_PROXY decide. */
+  proxyUrl?: string
+  /** The Environment the Source is labelled with; unlabelled when left out. */
+  environmentId?: string
+}
+
 /** The kinds of Workload a Kubernetes Files Source can browse: those whose pods run for good. */
 export type FilesWorkloadKind = Extract<WorkloadKind, 'Deployment' | 'StatefulSet' | 'DaemonSet'>
 
@@ -289,6 +331,7 @@ export type NewSource =
   | NewDockerLogsSource
   | NewCloudWatchLogsSource
   | NewSystemdJournalSource
+  | NewIbmMqSource
 
 /** How many of a log's last lines a log view fetches and keeps: a number of lines, or all of them. */
 export type LastNLines = number | 'all'
@@ -431,6 +474,29 @@ export interface SystemdJournalSourceInfo extends SourceIdentity {
   passwordSet: boolean
 }
 
+export interface IbmMqSourceInfo extends SourceIdentity {
+  type: 'ibmMq'
+  /** Normalised: a URL with its scheme, without mqweb's own path or a trailing '/'. */
+  host: string
+  queueManager: string
+  auth: MqAuth
+  /** Blank when signing in with a certificate. */
+  user: string
+  /** Whether a password is stored, signing in with one; the password itself never leaves the core. */
+  passwordSet: boolean
+  /** Blank when signing in with a password. */
+  certFile: string
+  /** Blank when the private key is in `certFile`, and when signing in with a password. */
+  keyFile: string
+  /** Whether a passphrase is stored for the private key; the passphrase itself never leaves the core. */
+  passphraseSet: boolean
+  verifyTls: boolean
+  /** Blank for none. */
+  caBundlePath: string
+  /** Normalised: a URL with its scheme; blank to follow HTTPS_PROXY / NO_PROXY. */
+  proxyUrl: string
+}
+
 export interface KubernetesFilesSourceInfo extends SourceIdentity {
   type: 'kubernetesFiles'
   context: string
@@ -451,6 +517,7 @@ export type SourceInfo =
   | DockerLogsSourceInfo
   | CloudWatchLogsSourceInfo
   | SystemdJournalSourceInfo
+  | IbmMqSourceInfo
 
 /** A context in the user's kubeconfig, as offered when adding a Kubernetes Source. */
 export interface KubeContext {
@@ -781,7 +848,43 @@ export interface NodeStatus {
 /** A pod's health; see Pod Status in GLOSSARY.md. */
 export type PodStatus = NodeStatus
 
-export type TreeNode = EntryNode | LogNode | ErrorNode | MoreNode | FoldedNode
+/** What a Message Source Type offers beyond what every one has; the sidebar shows only what it offers. */
+export interface MessageCapabilities {
+  /** It tells how many Messages are waiting on its Queues. */
+  queueDepth: boolean
+}
+
+/** A node in a Message Source's tree: a group, or a Queue. */
+export type MessageNode = MessageGroupNode | QueueNode
+
+/** A group of nodes in a Message Source's tree: its Queues. */
+export interface MessageGroupNode {
+  kind: 'messageGroup'
+  /** What it's a group of. */
+  of: 'queues'
+  name: string
+  path: SourcePath
+}
+
+/** The path, and name, of a Message Source's group of Queues. */
+export const queuesPath = 'queues'
+
+/** A Queue in a Message Source's tree. */
+export interface QueueNode {
+  kind: 'queue'
+  /** Its name on the broker, which may hold a '/'. */
+  name: string
+  path: SourcePath
+  /** How many Messages are waiting on it; left out when that isn't known. */
+  depth?: number
+  /** Set on a Dead-letter Queue. */
+  deadLetter?: true
+}
+
+/** The path of the Queue named `name` in a Message Source's tree: its name escaped, as one may hold a '/'. */
+export const queuePathOf = (name: string): SourcePath => `${queuesPath}/${encodeURIComponent(name)}`
+
+export type TreeNode = EntryNode | LogNode | MessageNode | ErrorNode | MoreNode | FoldedNode
 
 /** A Host alias in the user's `~/.ssh/config`, with what the config says about it. */
 export interface SshHost {
@@ -1240,6 +1343,19 @@ export type CoreErrorCode =
   | 'DOCKER_NOT_FOUND'
   /** A machine with no systemd journal to read: not Linux, or without `journalctl`. */
   | 'NO_JOURNAL'
+  | 'QUEUE_MANAGER_REQUIRED'
+  | 'QUEUE_MANAGER_NOT_FOUND'
+  /** An IBM MQ Source signing in with a password, without a user. */
+  | 'USERNAME_REQUIRED'
+  | 'CERTIFICATE_REQUIRED'
+  /** A client certificate, or its private key, that's missing, unreadable, or not one. */
+  | 'CERTIFICATE_UNREADABLE'
+  /** A server that answered, but isn't mqweb. */
+  | 'NOT_MQWEB'
+  /** An IBM MQ user who signed in, but may not list Queues; the message is mqweb's. */
+  | 'MQ_ROLE_REQUIRED'
+  /** A TLS connection that failed for another reason than the server's certificate, like a server that doesn't speak TLS. */
+  | 'TLS_FAILED'
   | 'UNKNOWN'
 
 /** What a connection test that passed found out. */

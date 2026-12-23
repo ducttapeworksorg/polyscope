@@ -119,7 +119,7 @@ The sidebar and viewer tabs take the colours of your VS Code theme and follow it
 
 ### Its own Sources
 
-The extension keeps its own Sources, Environments and settings, apart from the app's. Sources you've added in the app don't appear in the extension, nor the other way round. Add them again in each. AWS secret keys (S3 and CloudWatch Logs), Azure connection strings and SASs, and SSH passwords and key passphrases, are kept in VS Code's secret storage, which your operating system's keychain encrypts where it has one.
+The extension keeps its own Sources, Environments and settings, apart from the app's. Sources you've added in the app don't appear in the extension, nor the other way round. Add them again in each. AWS secret keys (S3 and CloudWatch Logs), Azure connection strings and SASs, SSH passwords and key passphrases, and IBM MQ passwords and client certificate passphrases, are kept in VS Code's secret storage, which your operating system's keychain encrypts where it has one.
 
 ### Updating it
 

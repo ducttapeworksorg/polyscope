@@ -18,21 +18,23 @@ import type {
   HostKey,
   LogNode,
   LogStreamNode,
+  MessageNode,
   NodeStatus,
   ReadyCount,
   SourceInfo,
   SourcePath,
   TreeNode
 } from '@shared/core-api'
+import { queuesPath } from '@shared/core-api'
 import type { Theme } from '@shared/settings'
 import { core, describeError, describeFailure } from '../core-client'
 import { t } from '../i18n'
-import { formatDateTime, formatRelativeTime, formatSize } from '../i18n/format'
+import { formatCount, formatDateTime, formatRelativeTime, formatSize } from '../i18n/format'
 import { uiFor } from '../source-types'
 import { eventsOfRow, followsFiles } from '../workspace'
 import type { MenuItem } from './ContextMenu'
 import { EnvironmentBadge } from './EnvironmentBadge'
-import { ChevronIcon, ContainerIcon, KeyIcon, ReloadIcon, WarningIcon } from './icons'
+import { ChevronIcon, ContainerIcon, KeyIcon, QueueIcon, ReloadIcon, WarningIcon } from './icons'
 import { KubernetesIcon } from './KubernetesIcon'
 import { MaterialIcon } from './MaterialIcon'
 
@@ -90,10 +92,11 @@ type More =
   | { cursor: string; state: 'loading' }
   | { cursor: string; state: 'failed'; message: string }
 
-/** What a tree shows as a row: a File Source's folders and files, or a Log Source's groups and Log Streams. */
-type ShownNode = EntryNode | LogNode
+/** What a tree shows as a row: a File Source's folders and files, a Log Source's groups and Log Streams, or a Message Source's groups and Queues. */
+type ShownNode = EntryNode | LogNode | MessageNode
 
-const isLogNode = (node: ShownNode): node is LogNode => node.kind !== 'folder' && node.kind !== 'file'
+const isLogNode = (node: ShownNode): node is LogNode => node.kind === 'group' || node.kind === 'logStream'
+const isMessageNode = (node: ShownNode): node is MessageNode => node.kind === 'messageGroup' || node.kind === 'queue'
 
 /** Whether a Log Source's node opens its log rather than expanding: a Log Stream without children. */
 const opensLog = (node: LogNode): node is LogStreamNode => node.kind === 'logStream' && !node.hasChildren
@@ -268,6 +271,12 @@ export function SourceTree(props: Props) {
     load(path)
   }
 
+  /** Reloads the Source's root, and a Message Source's Queues with it if they're listed: refreshed for how deep they are now. */
+  const refreshSource = () => {
+    refreshNode('')
+    if (source.type === 'ibmMq' && listings.has(queuesPath)) load(queuesPath)
+  }
+
   /** Opens or closes a row; what it shows when open is `listed`'s children, its own unless it stands in for a level folded into it. */
   const toggle = (path: SourcePath, listed = path) => {
     const next = new Set(expanded)
@@ -389,13 +398,15 @@ export function SourceTree(props: Props) {
 
   /**
    * Where the entry really is and, when known, exactly when it was last modified; for a node with a status (a pod, a
-   * Docker container), how it's doing; for a CloudWatch log group or stream, what CloudWatch tells of it.
+   * Docker container), how it's doing; for a CloudWatch log group or stream, what CloudWatch tells of it; for a Queue, how
+   * many Messages are waiting on it.
    */
   const tooltip = (node: ShownNode) => {
     const where = uiFor(source.type).fullPath(source, node.path)
+    if (node.kind === 'queue') return node.depth === undefined ? where : `${where}\n${depthText(node.depth)}`
     if (isLogNode(node) && node.status) return [statusTooltip(node.path, node.status), ...dockerLines(node), ...unitLines(node)].join('\n')
     if (isLogNode(node) && node.kind === 'logStream' && node.cloudwatch) return [where, ...cloudwatchLines(node.cloudwatch)].join('\n')
-    if (!isLogNode(node) && node.kubernetes?.kind === 'pod') return statusTooltip(node.path, node.kubernetes.status)
+    if (node.kind === 'folder' && node.kubernetes?.kind === 'pod') return statusTooltip(node.path, node.kubernetes.status)
     if (!('modifiedTime' in node) || node.modifiedTime === undefined) return where
     return `${where}\n${t('tree.modified', { time: formatDateTime(node.modifiedTime) })}`
   }
@@ -475,6 +486,15 @@ export function SourceTree(props: Props) {
   const readyCount = ({ ready, desired }: ReadyCount) => (
     <span className={`ready-count ${ready < desired ? 'is-short' : ''}`} title={t('workload.readyCount.tooltip', { ready, desired })}>
       {ready}/{desired}
+    </span>
+  )
+
+  const depthText = (depth: number) => (depth === 1 ? t('queue.depth.one') : t('queue.depth.many', { count: formatCount(depth) }))
+
+  /** How many Messages are waiting on a Queue. */
+  const queueDepth = (depth: number) => (
+    <span role="img" aria-label={depthText(depth)} title={depthText(depth)}>
+      {formatCount(depth)}
     </span>
   )
 
@@ -621,6 +641,35 @@ export function SourceTree(props: Props) {
     return row({ ...common, folder: true, onActivate: () => toggle(node.path, shown.path) })
   }
 
+  /** A Message Source's node: a group expands like a folder; a Queue has nothing to open or expand. */
+  const messageRow = (node: MessageNode, depth: number) => {
+    const common = { path: node.path, depth, extra: { title: tooltip(node) } }
+    if (node.kind === 'messageGroup') {
+      return row({
+        ...common,
+        label: t(`messageGroup.${node.of}`),
+        folder: true,
+        icon: <MaterialIcon icon="folder" theme={theme} open={expanded.has(node.path)} />,
+        onActivate: () => toggle(node.path),
+        menuItems: [{ label: t('sourceActions.refresh'), onSelect: () => refreshNode(node.path) }]
+      })
+    }
+    return row({
+      ...common,
+      label: node.name,
+      folder: false,
+      icon: <QueueIcon />,
+      onActivate: () => undefined,
+      menuItems: [copyItem(t('tree.copyName'), node.name)],
+      badge: node.deadLetter && (
+        <span className="tree-row__role" title={t('queue.deadLetter.tooltip')}>
+          {t('queue.deadLetter')}
+        </span>
+      ),
+      status: node.depth === undefined ? undefined : indicators(queueDepth(node.depth))
+    })
+  }
+
   /** What an empty node's tooltip adds: that a Workload has no pods, or a CronJob no Jobs; for anything else, that it's empty. */
   const emptyLine = (level: LogNode) =>
     level.kubernetes?.kind !== 'workload' ? t('tree.emptyLogNode')
@@ -632,6 +681,7 @@ export function SourceTree(props: Props) {
     : source.type === 'dockerLogs' && !path ? 'tree.noContainers'
     : source.type === 'cloudwatchLogs' && !path ? 'tree.noLogGroups'
     : source.type === 'systemdJournal' && !path ? 'tree.noUnits'
+    : source.type === 'ibmMq' ? 'tree.noQueues'
     : !['kubernetesLogs', 'dockerLogs', 'cloudwatchLogs', 'systemdJournal'].includes(source.type) ? 'tree.emptyFolder'
     : path ? 'tree.emptyLogNode'
     : 'tree.emptyNamespace'
@@ -669,6 +719,10 @@ export function SourceTree(props: Props) {
         if (opensLog(shown) || isEmpty(shown) || !expanded.has(node.path)) return [self]
         if (!listings.has(shown.path)) unlisted.push(shown.path)
         return [self, ...renderChildren(shown.path, depth + 1)]
+      }
+      if (isMessageNode(node)) {
+        const self = messageRow(node, depth)
+        return node.kind === 'messageGroup' && expanded.has(node.path) ? [self, ...renderChildren(node.path, depth + 1)] : [self]
       }
       if (node.problem) {
         const reason = describeFailure(node.problem)
@@ -745,7 +799,7 @@ export function SourceTree(props: Props) {
   }
 
   const actions: SourceAction[] = [
-    ...(connected ? [{ label: t('sourceActions.refresh'), icon: <ReloadIcon />, onSelect: () => refreshNode('') }] : []),
+    ...(connected ? [{ label: t('sourceActions.refresh'), icon: <ReloadIcon />, onSelect: refreshSource }] : []),
     ...(hostKey && onTrustHostKey ? [{ label: t('sourceActions.trustHostKey'), icon: <KeyIcon />, onSelect: () => void trustHostKey(hostKey) }] : []),
     ...sourceActions
   ]
@@ -781,7 +835,7 @@ export function SourceTree(props: Props) {
       </span>
     ) : null
   // Always there while verification is off, connected or not, so it's never forgotten.
-  const tlsOff = source.type === 's3' && !source.verifyTls
+  const tlsOff = (source.type === 's3' || source.type === 'ibmMq') && !source.verifyTls
   const badges = (
     <>
       {tlsOff && (

@@ -303,6 +303,32 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/sshd/sshd.log"
 
+  # IBM MQ against IBM's MQ developer image with its mqweb server, seeded with the Queues the tests expect
+  # (tests/mq/broker.sh), as well as the in-process stand-in the build job tests against.
+  integration-mq:
+    name: integration (IBM MQ)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      # It prints the POLYSCOPE_TEST_MQ_*=… settings the tests read.
+      - name: Start IBM MQ
+        run: tests/mq/broker.sh >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      # The Message Source contract suite and the core façade tests, against the broker as well as the stand-in.
+      - run: npx vitest run src/main/core/ibm-mq
+
+      - name: Show the broker's log
+        if: failure()
+        run: docker logs polyscope-mq
+
   # Docker Logs against the runner's own Docker Engine, as well as the in-process stand-in the build job tests against,
   # seeded with a Compose project and standalone containers (tests/docker/seed.sh), through a Docker context that
   # fronts it with TLS asking for a client certificate (tests/docker/tls.sh), and through an ssh:// one reaching it over

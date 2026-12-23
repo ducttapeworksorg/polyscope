@@ -47,6 +47,7 @@
   --type-docker-logs: #7fb3d5;
   --type-cloudwatch-logs: #e8a87c;
   --type-systemd-journal: #9cd38a;
+  --type-ibm-mq: #e39ac0;
 
   --font-ui: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
   --font-mono: 'Red Hat Mono Variable', ui-monospace, monospace;
@@ -102,6 +103,7 @@
   --type-docker-logs: #2f78a8;
   --type-cloudwatch-logs: #b05a1e;
   --type-systemd-journal: #3d7a2a;
+  --type-ibm-mq: #a83a73;
 
   color-scheme: light;
 }
@@ -685,7 +687,7 @@ body.is-resizing-rows {
   margin-left: 4px;
 }
 
-/* A Source that doesn't check its store's TLS certificate: outlined, so it never reads as an Environment. */
+/* A Source that doesn't check its server's TLS certificate: outlined, so it never reads as an Environment. */
 .tls-badge {
   display: inline-flex;
   flex: none;
@@ -1113,6 +1115,10 @@ body.is-resizing-rows {
   --group-hue: var(--type-systemd-journal);
 }
 
+.source-group--ibmMq {
+  --group-hue: var(--type-ibm-mq);
+}
+
 .source-group + .source-group {
   margin-top: 6px;
 }
@@ -1370,7 +1376,7 @@ body.is-resizing-rows {
   color: var(--caution);
 }
 
-/* Marks init and sidecar containers, dimmed after the name. */
+/* Marks init and sidecar containers, and Dead-letter Queues, dimmed after the name. */
 .tree-row__role {
   flex: none;
   margin-left: 6px;

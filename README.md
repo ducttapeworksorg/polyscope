@@ -1,6 +1,6 @@
 # Polyscope
 
-**One desktop app for reading files and logs, wherever they live.** Browse a folder on your machine or on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, or a Linux host's systemd journal, side by side in one editor-like window.
+**One desktop app for reading files and logs, wherever they live.** Browse a folder on your machine or on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, a Linux host's systemd journal, or the Queues of an IBM MQ queue manager, side by side in one editor-like window.
 
 ![Polyscope following a container's log in a Kubernetes namespace](docs/images/kubernetes-logs.png)
 
@@ -10,7 +10,7 @@ Chasing a problem across systems usually means a terminal per place, each with i
 
 Polyscope puts them all in one tree, read the same way:
 
-- **Every place in one sidebar.** Local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside pods, pod logs, Docker container logs, CloudWatch logs and systemd journals, each configured once as a **Source**.
+- **Every place in one sidebar.** Local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside pods, pod logs, Docker container logs, CloudWatch logs, systemd journals and IBM MQ Queues, each configured once as a **Source**.
 - **A real viewer.** Tabs, syntax and log-level highlighting, search, a minimap, line wrapping, and gzip and zstd files shown decompressed. It's the editor that powers VS Code, opened read-only.
 - **Logs that keep up.** Follow a container's log, or a growing file, live. Pause to read, and pick up where you left off. A crashed container's **Previous Log** is a toggle away, in the same tab.
 - **Files of any size.** Files over 50 MB open end-first in a paged viewer that can jump to any line and search the whole file with a regular expression, without loading it all into memory.
@@ -32,6 +32,7 @@ It runs on Windows, macOS and Linux, and [inside VS Code](#in-vs-code). Find out
 | **Docker Logs** | The logs of every container on a Docker engine, or Podman, grouped by Compose project and service, with container health and restarts | Your Docker contexts, as `docker` does (local socket, TCP with TLS, or SSH) |
 | **CloudWatch Logs** | The log groups of an AWS region, each opening as one log of all its streams, or stream by stream, without calling any API billed per use | An AWS profile (SSO included), or access keys |
 | **systemd Journal** | The journal of every system unit that has logged on a Linux host, with its active state, read over SSH or on this machine | Over SSH, as SSH Files does; on this machine, your own user |
+| **IBM MQ** | The Queues of a queue manager, with how many Messages are waiting on each and the Dead-letter Queue marked, through its mqweb server | A user and password, or a client certificate |
 
 ## Quick start
 

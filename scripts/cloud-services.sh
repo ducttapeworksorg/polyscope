@@ -1,9 +1,9 @@
 #!/bin/sh
 # Starts the real backends the integration tests run against, in a Claude Code cloud session, as CI's integration jobs
 # do one per job (.github/workflows/ci.yml): RustFS for S3, Azurite for Azure Blob Storage, an OpenSSH sshd for SSH
-# Files, the seeded Docker Engine (over its socket, TLS and SSH), the seeded systemd journal where systemd runs, and a
-# seeded kind cluster for Kubernetes. Each service's POLYSCOPE_TEST_* settings go into $dir/env once it's up, so a
-# test whose backend isn't ready yet is skipped rather than failed.
+# Files, the seeded Docker Engine (over its socket, TLS and SSH), the seeded systemd journal where systemd runs, a
+# seeded IBM MQ, and a seeded kind cluster for Kubernetes. Each service's POLYSCOPE_TEST_* settings go into $dir/env
+# once it's up, so a test whose backend isn't ready yet is skipped rather than failed.
 #
 # The cloud environment's setup script installs the tools (Node 24, RustFS, kind, kubectl, sshd); this only starts
 # them, since a cached environment keeps files, not running processes.
@@ -178,6 +178,13 @@ journal() {
   sed 's/^/export /' "$dir/journal.env" >> "$env"
 }
 
+# IBM publishes no arm64 image of MQ.
+mq() {
+  [ "$(uname -m)" = x86_64 ] || skip mq "IBM MQ's image runs only on x86-64"
+  tests/mq/broker.sh > "$dir/mq.env"
+  sed 's/^/export /' "$dir/mq.env" >> "$env"
+}
+
 # As in CI's integration (Kubernetes) job; a cluster left from before is made afresh, its pods gone with the VM.
 kubernetes() {
   kind delete cluster --name polyscope > /dev/null 2>&1 || true
@@ -261,10 +268,11 @@ step s3
 step journal
 step engine
 case "$failed" in
-  *engine*) failed="$failed azure docker_logs kubernetes" ;;
+  *engine*) failed="$failed azure docker_logs mq kubernetes" ;;
   *)
     step azure
     step docker_logs
+    step mq
     step kubernetes
     ;;
 esac
