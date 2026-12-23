@@ -365,11 +365,11 @@ A new Source is named after its queue manager. **Test connection** lists the Que
 
 ### The tree
 
-**Queues** lists the queue manager's local and alias queues by name, a hundred at a time, with **Load more…** for the rest. The number at the end of a row is how many Messages are waiting; an alias shows its target's, or nothing when the target isn't a local queue on this queue manager. Remote and model queues hold no Messages, so they aren't listed.
+**Queues** lists the queue manager's local and alias queues by name, a hundred at a time, with **Load more…** for the rest. The number at the end of a row is how many Messages are waiting; an alias shows its target's, or nothing when the target is a topic, or isn't a local queue on this queue manager. Remote and model queues hold no Messages, so they aren't listed.
 
 The queue manager's Dead-letter Queue is marked **Dead-letter**. MQ's own `SYSTEM.` queues are hidden, unless one of them is the Dead-letter Queue, as `SYSTEM.DEAD.LETTER.QUEUE` often is.
 
-Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again. Reading the Messages themselves isn't there yet.
+Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again. Reading the Messages themselves isn't there yet; it will also take the `MQWebUser` role, and MQ's own browse and inquire authority (`BROWSE` and `INQ`) on the Queues, if you'd rather ask for everything at once.
 
 ## Environments
 

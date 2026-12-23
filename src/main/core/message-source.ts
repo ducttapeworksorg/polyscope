@@ -1,4 +1,4 @@
-import { queuePathOf, queuesPath, type MessageCapabilities, type MessageNode, type SourcePath } from '@shared/core-api'
+import type { MessageCapabilities, MessageNode, SourcePath } from '@shared/core-api'
 
 /** A page of the nodes under a node, with where the next page starts if there are more. */
 export interface MessagePage {
@@ -25,16 +25,4 @@ export interface MessageSource {
   listPage(path: SourcePath, cursor?: string): Promise<MessagePage>
   /** Lets go of what the Message Source holds open, once it's no longer used. */
   close?(): void
-}
-
-/** The name of the Queue whose path `path` is, whether or not there's such a Queue; undefined for any other path. */
-export function queueNameOf(path: SourcePath): string | undefined {
-  if (!path.startsWith(`${queuesPath}/`)) return undefined
-  try {
-    const name = decodeURIComponent(path.slice(queuesPath.length + 1))
-    return name && queuePathOf(name) === path ? name : undefined
-  } catch {
-    // Not something encodeURIComponent wrote.
-    return undefined
-  }
 }

@@ -14,6 +14,8 @@ export interface TestMqQueue {
   depth?: number
   /** What an alias queue stands for. */
   target?: string
+  /** What kind of thing that is; `queue` unless given. */
+  targetType?: 'queue' | 'topic'
 }
 
 /** A reply mqweb fails with: its HTTP status, and the error it names, if it's one of mqweb's own. */
@@ -68,11 +70,11 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
     send(response, status, { error: [{ msgId, action: 'Resubmit the request.', completionCode: 0, reasonCode, type: 'rest', message: `${msgId}: ${message}`, explanation: 'It failed.' }] })
   }
 
-  const queueJson = ({ name, type = 'local', depth = 0, target = '' }: TestMqQueue, withDepth: boolean) => ({
+  const queueJson = ({ name, type = 'local', depth = 0, target = '', targetType = 'queue' }: TestMqQueue, asked: URLSearchParams) => ({
     name,
     type,
-    ...(type === 'local' && withDepth && { status: { currentDepth: depth } }),
-    ...(type === 'alias' && { alias: { targetName: target } })
+    ...(type === 'local' && asked.get('status') === 'status.currentDepth' && { status: { currentDepth: depth } }),
+    ...(type === 'alias' && { alias: { targetName: target, ...(asked.get('attributes')?.includes('alias.targetType') && { targetType }) } })
   })
 
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
@@ -103,7 +105,7 @@ export async function startTestMqweb({ queueManager = 'QM1', queues = [], deadLe
       const parameters = { qmname: queueManager, deadq: deadLetterQueue }
       return send(response, 200, { commandResponse: [{ completionCode: 0, reasonCode: 0, parameters }], overallReasonCode: 0, overallCompletionCode: 0 })
     }
-    send(response, 200, { queue: server.queues.map((queue) => queueJson(queue, searchParams.get('status') === 'status.currentDepth')) })
+    send(response, 200, { queue: server.queues.map((queue) => queueJson(queue, searchParams)) })
   }
 
   const http = createServer((request, response) => void handle(request, response))

@@ -1,6 +1,6 @@
-import { queuePathOf, queuesPath, type MessageCapabilities, type QueueNode } from '@shared/core-api'
+import { queueNameOf, queuePathOf, queuesPath, type MessageCapabilities, type QueueNode } from '@shared/core-api'
 import { CoreError } from './core-error'
-import { queueNameOf, type MessageSource } from './message-source'
+import type { MessageSource } from './message-source'
 
 /** What the fake's broker holds: its Queues, by name, with how many Messages are waiting on each. */
 const queues: { name: string; depth: number; deadLetter?: true }[] = [

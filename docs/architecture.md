@@ -514,7 +514,7 @@ Failures *inside* a tree are data, not exceptions: `expand` returns an `ErrorNod
 - **Secrets stay in the core**, encrypted at rest by the OS. On Linux without a keyring, `safeStorage` falls back to obfuscation, and the UI warns about it (`secretStorageIsWeak`).
 - **Webview Content Security Policy.** The extension's webviews load only their own bundle, with a nonce (`webview-page.ts`).
 - **No telemetry.** The app log is only read back by "Copy diagnostics", which redacts secrets and the home folder path first. See [Privacy](privacy.md).
-- **Credentials work as the user's tools do.** Kubernetes uses the kubeconfig (including exec plugins, hence loading the login shell's PATH). S3 and CloudWatch Logs use typed keys or AWS profiles, Azure Blob Storage a connection string, a SAS or Azure's default credentials, Docker Logs the Docker CLI's contexts, and SSH `~/.ssh/config`, `known_hosts` and the SSH agent, never writing to any of them. Proxies and custom CAs are configured per Source or come from the environment.
+- **Credentials work as the user's tools do.** Kubernetes uses the kubeconfig (including exec plugins, hence loading the login shell's PATH). S3 and CloudWatch Logs use typed keys or AWS profiles, Azure Blob Storage a connection string, a SAS or Azure's default credentials, Docker Logs the Docker CLI's contexts, IBM MQ a password or a client certificate, and SSH `~/.ssh/config`, `known_hosts` and the SSH agent, never writing to any of them. Proxies and custom CAs are configured per Source or come from the environment.
 
 ## Build, packaging and distribution
 

@@ -106,7 +106,7 @@ export const en = {
   'network.caBundle': 'CA bundle',
   'network.caBundle.hint': 'Optional. A PEM file of CA certificates to trust as well as the OS’s own.',
   'network.caBundle.filter': 'Certificates',
-  'network.caBundle.allFiles': 'All files',
+  'network.allFiles': 'All files',
   'network.browse': 'Browse…',
   'network.verifyTls': 'Verify TLS certificates',
   'network.verifyTls.hint': 'Turn off only when you must: the Source shows a warning while it’s off.',
@@ -150,17 +150,16 @@ export const en = {
     'Uses the keys in your SSH agent: SSH_AUTH_SOCK’s, or on Windows Pageant’s or the OpenSSH Authentication Agent’s (1Password’s agent too).',
   'sshSource.keyFile': 'Key file',
   'sshSource.keyFile.hint': 'The private key that signs in, like ~/.ssh/id_ed25519. Leave blank to use the IdentityFile from ~/.ssh/config.',
-  'sshSource.keyFile.allFiles': 'All files',
   'sshSource.browse': 'Browse…',
-  'sshSource.passphrase': 'Passphrase',
+  'signIn.passphrase': 'Passphrase',
   'sshSource.passphrase.hint': 'Only for an encrypted key file.',
-  'sshSource.passphrase.stored': 'Stored encrypted. Leave blank to keep it.',
-  'sshSource.passphrase.weak':
+  'signIn.passphrase.stored': 'Stored encrypted. Leave blank to keep it.',
+  'signIn.passphrase.weak':
     'No keyring (GNOME Keyring or KWallet) is running, so the passphrase is only obfuscated on disk, not securely encrypted.',
-  'sshSource.password': 'Password',
-  'sshSource.password.stored': 'Stored encrypted. Leave blank to keep it.',
-  'sshSource.password.missing': 'None stored yet.',
-  'sshSource.password.weak':
+  'signIn.password': 'Password',
+  'signIn.password.stored': 'Stored encrypted. Leave blank to keep it.',
+  'signIn.password.missing': 'None stored yet.',
+  'signIn.password.weak':
     'No keyring (GNOME Keyring or KWallet) is running, so the password is only obfuscated on disk, not securely encrypted.',
 
   'hostKey.type': 'Key type: {keyType}',
@@ -629,6 +628,7 @@ export const en = {
   'error.CERTIFICATE_REQUIRED': 'Choose the certificate file to sign in with.',
   'error.CERTIFICATE_UNREADABLE': 'The client certificate can’t be used: {message}',
   'error.NOT_MQWEB': 'Something answered at that address, but it isn’t mqweb’s REST API. Check the address and port. ({message})',
+  'error.QUEUE_LIST_UNAVAILABLE': 'This mqweb can’t list Queues: its REST API has no version 1, where that is. ({message})',
   'error.MQ_ROLE_REQUIRED': 'Signed in, but not allowed to list Queues: the user needs mqweb’s MQWebAdminRO role. ({message})',
   'error.TLS_FAILED': 'Couldn’t make a TLS connection: {message}',
   'error.UNSUPPORTED_SSH_OPTION': 'Your ~/.ssh/config asks for something Polyscope doesn’t support: {message}',

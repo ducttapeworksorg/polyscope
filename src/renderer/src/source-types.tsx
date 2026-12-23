@@ -5,6 +5,7 @@ import {
   defaultDockerContext,
   dockerStandaloneGroup,
   filesWorkloadKinds,
+  queueNameOf,
   type AwsAuth,
   type AzureBlobAuth,
   type AzureBlobSourceInfo,
@@ -79,6 +80,35 @@ const lastSegment = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() 
  * kept in step while it's still what was filled in, and left alone once typed.
  */
 const nameFollowing = (name: string, from: string, to: string) => (!name.trim() || name === from ? to : name)
+
+/** Whether secrets are only obfuscated on disk, there being no keyring; not until that's known. */
+function useWeakSecrets() {
+  const [weakSecrets, setWeakSecrets] = useState(false)
+  useEffect(() => {
+    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
+  }, [])
+  return weakSecrets
+}
+
+/** A password or passphrase: typed in, sent to the core once, and never shown again, as the core only says whether one is stored. */
+function SecretField({ kind, value, hint, onChange }: { kind: 'password' | 'passphrase'; value: string; hint?: MessageKey; onChange(secret: string): void }) {
+  const weakSecrets = useWeakSecrets()
+  return (
+    <label className="field">
+      <span className="field__label">{t(`signIn.${kind}`)}</span>
+      <input
+        type="password"
+        className="field__input field__input--path"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {hint && <span className="field__hint">{t(hint)}</span>}
+      {weakSecrets && <span className="field__problem">{t(`signIn.${kind}.weak`)}</span>}
+    </label>
+  )
+}
 
 /** A Source path on disk under `rootPath`, written with the separator the root path uses. */
 function pathOnDisk(rootPath: string, path: SourcePath) {
@@ -220,11 +250,6 @@ function SshSignInFields<S extends SshSignInSettings>({ value, onChange, editing
   // Only a secret stored for the way it signs in counts.
   const signsInSame = (editing?.type === 'sshFiles' || editing?.type === 'dockerLogs' || editing?.type === 'systemdJournal') && editing.auth === auth
   const stored = signsInSame && (auth === 'password' ? editing.passwordSet : editing.passphraseSet)
-  const [weakSecrets, setWeakSecrets] = useState(false)
-
-  useEffect(() => {
-    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
-  }, [])
 
   return (
     <>
@@ -242,22 +267,14 @@ function SshSignInFields<S extends SshSignInSettings>({ value, onChange, editing
         </div>
         {auth === 'agent' && <span className="field__hint">{t('sshSource.agent.hint')}</span>}
       </div>
-      {auth === 'keyFile' && <KeyFileFields value={value} onChange={onChange} stored={stored} weakSecrets={weakSecrets} />}
+      {auth === 'keyFile' && <KeyFileFields value={value} onChange={onChange} stored={stored} />}
       {auth === 'password' && (
-        <label className="field">
-          <span className="field__label">{t('sshSource.password')}</span>
-          {/* Typed in, sent to the core once, and never shown again: the core only says whether one is stored. */}
-          <input
-            type="password"
-            className="field__input field__input--path"
-            value={value.password ?? ''}
-            onChange={(e) => onChange({ ...value, password: e.target.value })}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          {editing && <span className="field__hint">{t(stored ? 'sshSource.password.stored' : 'sshSource.password.missing')}</span>}
-          {weakSecrets && <span className="field__problem">{t('sshSource.password.weak')}</span>}
-        </label>
+        <SecretField
+          kind="password"
+          value={value.password ?? ''}
+          hint={editing && (stored ? 'signIn.password.stored' : 'signIn.password.missing')}
+          onChange={(password) => onChange({ ...value, password })}
+        />
       )}
     </>
   )
@@ -267,17 +284,15 @@ function SshSignInFields<S extends SshSignInSettings>({ value, onChange, editing
 function KeyFileFields<S extends SshSignInSettings>({
   value,
   onChange,
-  stored,
-  weakSecrets
+  stored
 }: {
   value: S
   onChange(value: S): void
   stored: boolean
-  weakSecrets: boolean
 }) {
   const browseKeyFile = async () => {
     // Key files have no extension of their own to filter by.
-    const picked = await window.polyscope.pickFile([{ name: t('sshSource.keyFile.allFiles'), extensions: ['*'] }])
+    const picked = await window.polyscope.pickFile([{ name: t('network.allFiles'), extensions: ['*'] }])
     if (picked) onChange({ ...value, keyFile: picked })
   }
 
@@ -301,20 +316,12 @@ function KeyFileFields<S extends SshSignInSettings>({
         </div>
         <span className="field__hint">{t('sshSource.keyFile.hint')}</span>
       </div>
-      <label className="field">
-        <span className="field__label">{t('sshSource.passphrase')}</span>
-        {/* Typed in, sent to the core once, and never shown again: the core only says whether one is stored. */}
-        <input
-          type="password"
-          className="field__input field__input--path"
-          value={value.passphrase ?? ''}
-          onChange={(e) => onChange({ ...value, passphrase: e.target.value })}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        <span className="field__hint">{t(stored ? 'sshSource.passphrase.stored' : 'sshSource.passphrase.hint')}</span>
-        {weakSecrets && <span className="field__problem">{t('sshSource.passphrase.weak')}</span>}
-      </label>
+      <SecretField
+        kind="passphrase"
+        value={value.passphrase ?? ''}
+        hint={stored ? 'signIn.passphrase.stored' : 'sshSource.passphrase.hint'}
+        onChange={(passphrase) => onChange({ ...value, passphrase })}
+      />
     </>
   )
 }
@@ -344,7 +351,7 @@ function FileField({
   const browse = async () => {
     const picked = await window.polyscope.pickFile([
       { name: t(filter), extensions },
-      { name: t('network.caBundle.allFiles'), extensions: ['*'] }
+      { name: t('network.allFiles'), extensions: ['*'] }
     ])
     if (picked) onChange(picked)
   }
@@ -443,11 +450,7 @@ function AwsSignInFields<S extends AwsSettings>({ value, onChange, editing }: Fi
   const auth = awsAuthOf(value)
   // Only a secret stored for keys counts: one signing in with a profile has none.
   const stored = (editing?.type === 's3' || editing?.type === 'cloudwatchLogs') && editing.auth === 'keys' ? editing.secretKeySet : undefined
-  const [weakSecrets, setWeakSecrets] = useState(false)
-
-  useEffect(() => {
-    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
-  }, [])
+  const weakSecrets = useWeakSecrets()
 
   return (
     <>
@@ -609,11 +612,7 @@ function AzureBlobFields({ value, onChange, editing }: FieldsProps<AzureBlobSett
   const auth = value.auth ?? 'connectionString'
   // Only a secret stored for the way the Source signed in when it was saved counts.
   const storedFor = (way: AzureBlobAuth) => (editing?.type === 'azureBlob' && editing.auth === way ? editing[way === 'sas' ? 'sasSet' : 'connectionStringSet'] : undefined)
-  const [weakSecrets, setWeakSecrets] = useState(false)
-
-  useEffect(() => {
-    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
-  }, [])
+  const weakSecrets = useWeakSecrets()
 
   // A pasted SAS URL says which account and container it's for, so they needn't be typed again.
   const setSas = (sas: string) => {
@@ -1066,11 +1065,6 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
   // Only a secret stored for the way it signs in counts.
   const signsInSame = editing?.type === 'ibmMq' && editing.auth === auth
   const stored = signsInSame && (auth === 'password' ? editing.passwordSet : editing.passphraseSet)
-  const [weakSecrets, setWeakSecrets] = useState(false)
-
-  useEffect(() => {
-    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
-  }, [])
 
   const set = (changes: Partial<IbmMqSettings>) => onChange({ ...value, ...changes })
   const text = (key: 'host' | 'queueManager' | 'user', label: MessageKey, hint?: MessageKey, change = (input: string) => set({ [key]: input })) => (
@@ -1080,23 +1074,6 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
       {hint && <span className="field__hint">{t(hint)}</span>}
     </label>
   )
-  // Typed in, sent to the core once, and never shown again: the core only says whether one is stored.
-  const secret = (key: 'password' | 'passphrase', hint: MessageKey | undefined) => (
-    <label className="field">
-      <span className="field__label">{t(`sshSource.${key}`)}</span>
-      <input
-        type="password"
-        className="field__input field__input--path"
-        value={value[key] ?? ''}
-        onChange={(e) => set({ [key]: e.target.value })}
-        autoComplete="off"
-        spellCheck={false}
-      />
-      {hint && <span className="field__hint">{t(hint)}</span>}
-      {weakSecrets && <span className="field__problem">{t(`sshSource.${key}.weak`)}</span>}
-    </label>
-  )
-
   return (
     <>
       {text('host', 'ibmMqSource.host', 'ibmMqSource.host.hint')}
@@ -1121,7 +1098,12 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
       {auth === 'password' ? (
         <>
           {text('user', 'ibmMqSource.user')}
-          {secret('password', editing && (stored ? 'sshSource.password.stored' : 'sshSource.password.missing'))}
+          <SecretField
+            kind="password"
+            value={value.password ?? ''}
+            hint={editing && (stored ? 'signIn.password.stored' : 'signIn.password.missing')}
+            onChange={(password) => set({ password })}
+          />
         </>
       ) : (
         <>
@@ -1141,7 +1123,12 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
             value={value.keyFile ?? ''}
             onChange={(keyFile) => set({ keyFile })}
           />
-          {secret('passphrase', stored ? 'sshSource.passphrase.stored' : 'ibmMqSource.passphrase.hint')}
+          <SecretField
+            kind="passphrase"
+            value={value.passphrase ?? ''}
+            hint={stored ? 'signIn.passphrase.stored' : 'ibmMqSource.passphrase.hint'}
+            onChange={(passphrase) => set({ passphrase })}
+          />
         </>
       )}
       <CaBundleField value={value.caBundlePath ?? ''} onChange={(caBundlePath) => set({ caBundlePath })} />
@@ -1154,8 +1141,7 @@ function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
 /** Where an IBM MQ Source's node is: its queue manager, then its Queue's name. */
 function queuePath({ queueManager }: IbmMqSourceInfo, path: SourcePath) {
   if (!path) return queueManager
-  const [, queue] = path.split('/')
-  return `${queueManager}: ${queue === undefined ? t('messageGroup.queues') : decodeURIComponent(queue)}`
+  return `${queueManager}: ${queueNameOf(path) ?? t('messageGroup.queues')}`
 }
 
 /** Where a Source path is in its bucket, as an `s3://` URL. */

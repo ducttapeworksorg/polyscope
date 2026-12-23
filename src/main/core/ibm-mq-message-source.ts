@@ -1,8 +1,8 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { queuePathOf, queuesPath, type QueueNode } from '@shared/core-api'
+import { queueNameOf, queuePathOf, queuesPath, type QueueNode } from '@shared/core-api'
 import { CoreError } from './core-error'
-import { queueNameOf, type MessagePage, type MessageSource } from './message-source'
+import type { MessagePage, MessageSource } from './message-source'
 import { networkAgents, type ClientCertificate, type NetworkSettings } from './network-agents'
 import { certificateCodes } from './network-errors'
 
@@ -30,7 +30,7 @@ interface MqwebQueue {
   name: string
   type: string
   status?: { currentDepth?: number }
-  alias?: { targetName?: string }
+  alias?: { targetName?: string; targetType?: string }
 }
 interface MqscResponse {
   commandResponse?: { parameters?: { deadq?: string } }[]
@@ -67,6 +67,7 @@ function answerError(status: number, error: MqwebError | undefined, { host, queu
   if (status === 403) return new CoreError('MQ_ROLE_REQUIRED', message)
   // One it doesn't know, or a name MQ doesn't allow.
   if (error.msgId === 'MQWB0009E' || error.msgId === 'MQWB0022E') return new CoreError('QUEUE_MANAGER_NOT_FOUND', message)
+  if (error.msgId === 'MQWB0116E') return new CoreError('QUEUE_LIST_UNAVAILABLE', message)
   if (error.reasonCode === notRunning) return new CoreError('UNREACHABLE', `mqweb answered, but the queue manager ${queueManager} isn’t running. ${message}`)
   return new CoreError('UNKNOWN', message)
 }
@@ -135,15 +136,16 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
       const { commandResponse } = (await ask(`action/${qmgr}/mqsc`, command)) as MqscResponse
       return commandResponse?.[0]?.parameters?.deadq?.trim() ?? ''
     } catch (error) {
-      // An mqweb from before it took commands as JSON turns it away: its Queues are still worth listing.
-      if (error instanceof CoreError && error.code === 'UNKNOWN') return ''
+      // Turned away, say by an mqweb from before it took commands as JSON, or a proxy letting only GETs through: its
+      // Queues are still worth listing. What else goes wrong goes wrong for them too, and is theirs to report.
+      if (error instanceof CoreError && error.code !== 'UNREACHABLE') return ''
       throw error
     }
   }
 
   /** Every Queue there is to show, in order, as they are now. */
   const readQueues = async (): Promise<QueueNode[]> => {
-    const [answer, deadLetter] = await Promise.all([ask(`${qmgr}/queue?status=status.currentDepth`), deadLetterQueue()])
+    const [answer, deadLetter] = await Promise.all([ask(`${qmgr}/queue?status=status.currentDepth&attributes=alias.targetName,alias.targetType`), deadLetterQueue()])
     if (!Array.isArray(answer['queue'])) throw new CoreError('NOT_MQWEB', `No list of queues from ${host}`)
     const queues = answer['queue'] as MqwebQueue[]
     const depths = new Map(queues.filter(({ type }) => type === 'local').map(({ name, status }) => [name, status?.currentDepth]))
@@ -151,8 +153,9 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = mqPag
       .filter(({ name, type }) => (type === 'local' || type === 'alias') && (!name.startsWith('SYSTEM.') || name === deadLetter))
       .sort((a, b) => byName(a.name, b.name))
       .map(({ name, type, alias }) => {
-        // An alias holds nothing itself: what's waiting is on the queue it stands for, if that's a local one.
-        const depth = depths.get(type === 'alias' ? (alias?.targetName ?? '') : name)
+        // An alias holds nothing itself: what's waiting is on the queue it stands for, if that's a local one, not a topic.
+        const holder = type === 'local' ? name : alias?.targetType === 'topic' ? undefined : alias?.targetName
+        const depth = holder === undefined ? undefined : depths.get(holder)
         return { kind: 'queue', name, path: queuePathOf(name), ...(depth !== undefined && { depth }), ...(name === deadLetter && { deadLetter: true }) }
       })
   }

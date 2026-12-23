@@ -50,6 +50,7 @@ describe.skipIf(!testMqTarget)('IBM MQ against the test broker', { timeout: 20_0
       { kind: 'queue', name: 'ORDERS.ALIAS', path: queuePathOf('ORDERS.ALIAS'), depth: 3 },
       { kind: 'queue', name: 'ORDERS.IN', path: queuePathOf('ORDERS.IN'), depth: 3 },
       { kind: 'queue', name: 'ORDERS.REMOTE.ALIAS', path: queuePathOf('ORDERS.REMOTE.ALIAS') },
+      { kind: 'queue', name: 'ORDERS.TOPIC.ALIAS', path: queuePathOf('ORDERS.TOPIC.ALIAS') },
       { kind: 'queue', name: 'orders/in%1', path: queuePathOf('orders/in%1'), depth: 0 }
     ])
   })

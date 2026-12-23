@@ -25,7 +25,6 @@ import type {
   SourcePath,
   TreeNode
 } from '@shared/core-api'
-import { queuesPath } from '@shared/core-api'
 import type { Theme } from '@shared/settings'
 import { core, describeError, describeFailure } from '../core-client'
 import { t } from '../i18n'
@@ -271,10 +270,12 @@ export function SourceTree(props: Props) {
     load(path)
   }
 
-  /** Reloads the Source's root, and a Message Source's Queues with it if they're listed: refreshed for how deep they are now. */
+  /** Reloads the Source's root, and a Message Source's groups with it where they're listed, for how deep their Queues are now. */
   const refreshSource = () => {
     refreshNode('')
-    if (source.type === 'ibmMq' && listings.has(queuesPath)) load(queuesPath)
+    const root = listings.get('')
+    const groups = root?.state === 'loaded' ? root.nodes.filter((node) => node.kind === 'messageGroup') : []
+    for (const { path } of groups) if (listings.has(path)) load(path)
   }
 
   /** Opens or closes a row; what it shows when open is `listed`'s children, its own unless it stands in for a level folded into it. */
