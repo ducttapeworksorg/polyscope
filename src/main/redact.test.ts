@@ -110,4 +110,17 @@ describe('redact', () => {
     const key = '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----'
     expect(redact(`signing in with ${key} failed`)).toBe('signing in with [redacted private key] failed')
   })
+
+  it('removes an IBM MQ Source’s password and passphrase, and what it signs in to mqweb with', () => {
+    expect(redact('{"type":"ibmMq","host":"https://mq.internal:9443","queueManager":"QM1","user":"app","password":"hunter2","passphrase":"open sesame"}')).toBe(
+      '{"type":"ibmMq","host":"https://mq.internal:9443","queueManager":"QM1","user":"app","password":"[redacted]","passphrase":"[redacted]"}'
+    )
+    expect(redact("headers: { authorization: 'Basic YXBwOmh1bnRlcjI=', accept: 'application/json' }")).toBe(
+      "headers: { authorization: '[redacted]', accept: 'application/json' }"
+    )
+    expect(redact('Set-Cookie: LtpaToken2_abc=q1w2e3; Path=/; Secure')).toBe('Set-Cookie: [redacted]')
+    expect(redact('answered with LtpaToken2_abc=q1w2e3r4==')).toBe('answered with LtpaToken2_abc=[redacted]')
+    const key = '-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG9w0BBQ0w\n-----END ENCRYPTED PRIVATE KEY-----'
+    expect(redact(`the client certificate's ${key} failed`)).toBe("the client certificate's [redacted private key] failed")
+  })
 })

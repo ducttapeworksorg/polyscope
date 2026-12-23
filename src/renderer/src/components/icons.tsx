@@ -132,6 +132,23 @@ export const SystemdJournalIcon = () => (
   </svg>
 )
 
+/** Messages queued up, one behind the other, on their way out, for IBM MQ (never IBM's logo). */
+export const IbmMqIcon = () => (
+  <svg {...base}>
+    <path d="M1.75 4.25v7.5M4.25 4.25v7.5" />
+    <rect x="6.75" y="4.25" width="7.5" height="7.5" rx="1" />
+    <path d="M6.75 5.25l3.75 3 3.75-3" />
+  </svg>
+)
+
+/** Items lined up in a tray open at its end, for a Queue. */
+export const QueueIcon = () => (
+  <svg {...base}>
+    <path d="M14.25 3.75H1.75v8.5h12.5" />
+    <path d="M4.75 6.25v3.5M8 6.25v3.5M11.25 6.25v3.5" />
+  </svg>
+)
+
 /** Lines of text, for a Log Stream. */
 export const LogIcon = () => (
   <svg {...base}>

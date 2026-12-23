@@ -1,6 +1,6 @@
 # Sources
 
-A **Source** is one place Polyscope reads from: a folder, a folder on a server, a bucket, a blob container, a Workload's files, a namespace's logs, a Docker engine's container logs, an AWS region's CloudWatch logs, or a Linux host's systemd journal. You configure each one once, give it a name, and it stays in the sidebar, grouped by its Source Type.
+A **Source** is one place Polyscope reads from: a folder, a folder on a server, a bucket, a blob container, a Workload's files, a namespace's logs, a Docker engine's container logs, an AWS region's CloudWatch logs, a Linux host's systemd journal, or a queue manager's Queues. You configure each one once, give it a name, and it stays in the sidebar, grouped by its Source Type.
 
 To add one, choose **+** next to **Sources** at the top of the sidebar, pick a **Source Type**, and fill in the rest. **Test connection** checks the settings without saving anything.
 
@@ -18,7 +18,7 @@ Drag a Source to reorder it within its group. Click a group's header to collapse
 
 ### Proxy environment variables
 
-S3-compatible Storage, Azure Blob Storage and CloudWatch Logs Sources with no **Proxy** of their own, and Kubernetes Sources whose kubeconfig names no `proxy-url`, take the proxy from the environment, the way `kubectl` does:
+S3-compatible Storage, Azure Blob Storage, CloudWatch Logs and IBM MQ Sources with no **Proxy** of their own, and Kubernetes Sources whose kubeconfig names no `proxy-url`, take the proxy from the environment, the way `kubectl` does:
 
 - `HTTPS_PROXY` for an `https` address, `HTTP_PROXY` for an `http` one. Each is read before its lowercase spelling (`https_proxy`, `http_proxy`), and a blank one counts as unset.
 - `NO_PROXY` (or else `no_proxy`) lists the hosts reached directly, separated by commas: `*` for every host, a domain for it and its subdomains (`corp`), a domain starting with `.` or `*.` for its subdomains only (`.corp`), an address or a range of them (`10.0.0.0/8`), any of them with a port (`kube.corp:6443`).
@@ -340,6 +340,36 @@ The journal is one log across a unit's restarts, so a Follow carries on when the
 A unit's journal goes back as far as the journal keeps it, across reboots where it's kept on disk; there's no picking one boot. Per-user units (`journalctl --user`) aren't read, and there's no filtering by journal field.
 
 In VS Code, a unit's journal opens in a Polyscope viewer tab. Under Remote-SSH, WSL or Dev Containers, Polyscope runs on the remote machine, so **This machine** is the remote's journal, offered when the remote runs Linux, and a host over SSH is reached from there, with the remote's SSH config, `known_hosts` and agent.
+
+## IBM MQ
+
+The Queues of one queue manager, each with how many Messages are waiting on it. Polyscope reads them through **mqweb**, the web server that comes with IBM MQ and serves its REST API and web console, so there's no MQ client to install. It never puts, gets, moves or deletes a Message, and changes nothing on the queue manager.
+
+### What to ask your MQ administrator for
+
+- **mqweb, running and reachable.** It's an optional part of IBM MQ, started with `strmqweb`, and listens on port 9443 unless it's been changed. If the MQ Console opens in your browser, it's there.
+- **A user with the `MQWebAdminRO` role**, mqweb's read-only administrator. It lists Queues and is refused every change. `MQWebAdmin` works too, but may do more than Polyscope ever needs; `MQWebUser` alone can't list Queues. Roles are given in mqweb's configuration, `mqwebuser.xml`.
+
+### Settings
+
+- **mqweb address**: like `https://mq.internal:9443`; `https` is assumed. An address copied from the MQ Console works: the path from `/ibmmq` on is dropped.
+- **Queue manager**: its name, like `QM1`, capitals and all.
+- **Sign in with**:
+  - **Password**: a **User** and **Password** mqweb knows. The password is stored encrypted.
+  - **Client certificate**: a **Certificate file**, PEM or PKCS #12 (`.p12`, `.pfx`), which mqweb is set up to map to a user. A PEM certificate's **Private key file** can be left blank if the key is in the same file. A **Passphrase**, for an encrypted key or a PKCS #12 file, is stored encrypted; the files are read from where they are each time the Source connects.
+- **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own. mqweb starts out with a self-signed certificate, which needs one until your administrator replaces it.
+- **Verify TLS certificates**: turn it off only when you must. The Source shows a **TLS** warning while it's off.
+- **Proxy**: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply.
+
+A new Source is named after its queue manager. **Test connection** lists the Queues, and says which step failed: mqweb couldn't be reached, something else answered at that address, its certificate isn't trusted, the user or password was refused, the queue manager isn't known or isn't running, or the user signed in but lacks the role.
+
+### The tree
+
+**Queues** lists the queue manager's local and alias queues by name, a hundred at a time, with **Load more…** for the rest. The number at the end of a row is how many Messages are waiting; an alias shows its target's, or nothing when the target isn't a local queue on this queue manager. Remote and model queues hold no Messages, so they aren't listed.
+
+The queue manager's Dead-letter Queue is marked **Dead-letter**. MQ's own `SYSTEM.` queues are hidden, unless one of them is the Dead-letter Queue, as `SYSTEM.DEAD.LETTER.QUEUE` often is.
+
+Depths are as they were when the Queues were listed. Choose **Refresh** on the Source's row, or right-click **Queues**, to read them again. Reading the Messages themselves isn't there yet.
 
 ## Environments
 

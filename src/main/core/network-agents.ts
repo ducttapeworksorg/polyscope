@@ -10,6 +10,9 @@ import { createSecureContext, getCACertificates, type SecureContext } from 'node
 import { CoreError } from './core-error'
 import { proxyFromEnv } from './proxy-env'
 
+/** A client certificate to sign in with, and its private key: PEM, or PKCS #12 holding both. */
+export type ClientCertificate = ({ cert: Buffer; key: Buffer } | { pfx: Buffer }) & { passphrase?: string }
+
 /** What a Source's trust and proxy settings come to, with its CA bundle read in. */
 export interface NetworkSettings {
   /** Whether the server's TLS certificate is checked. */
@@ -18,6 +21,8 @@ export interface NetworkSettings {
   caBundle?: string
   /** A proxy for every request; blank to follow HTTPS_PROXY / NO_PROXY. */
   proxyUrl: string
+  /** Shown to a server that asks for one. */
+  clientCertificate?: ClientCertificate
 }
 
 /** Reads a CA bundle, which must hold at least one PEM certificate. */
@@ -37,9 +42,11 @@ export async function readCaBundle(path: string) {
 // each connection.
 const secureContexts = new Map<string, SecureContext>()
 
-/** A secure context trusting Node's CAs, the OS's, and `caBundle`'s. */
-function secureContextFor(caBundle: string | undefined) {
+/** A secure context trusting Node's CAs, the OS's, and `caBundle`'s, showing `clientCertificate` if given. */
+function secureContextFor(caBundle: string | undefined, clientCertificate?: ClientCertificate) {
   const ca = [...new Set([...getCACertificates('default'), ...getCACertificates('system')]), ...(caBundle ? [caBundle] : [])]
+  // One Source's own, never kept: it holds its private key.
+  if (clientCertificate) return createSecureContext({ ca, ...clientCertificate })
   // Keyed by the certificates themselves, which change if Node's are replaced, rather than by the bundle alone.
   const key = ca.join('\n')
   let context = secureContexts.get(key)
@@ -139,15 +146,15 @@ export interface NetworkAgents {
   httpsAgent: HttpsAgent
 }
 
-const httpsOptions = ({ verifyTls, caBundle }: Omit<NetworkSettings, 'proxyUrl'>): HttpsAgentOptions => ({
+const httpsOptions = ({ verifyTls, caBundle, clientCertificate }: Omit<NetworkSettings, 'proxyUrl'>): HttpsAgentOptions => ({
   keepAlive: true,
-  secureContext: secureContextFor(caBundle),
+  secureContext: secureContextFor(caBundle, clientCertificate),
   rejectUnauthorized: verifyTls
 })
 
 /** The agents requests go out through: trusting Node's CAs, the OS's and the Source's own, and via its proxy. */
-export function networkAgents({ verifyTls, caBundle, proxyUrl }: NetworkSettings): NetworkAgents {
-  const https = httpsOptions({ verifyTls, ...(caBundle && { caBundle }) })
+export function networkAgents({ verifyTls, caBundle, proxyUrl, clientCertificate }: NetworkSettings): NetworkAgents {
+  const https = httpsOptions({ verifyTls, ...(caBundle && { caBundle }), ...(clientCertificate && { clientCertificate }) })
   // A proxy of the Source's own takes every request; otherwise the environment's settings decide for each.
   if (proxyUrl) {
     const proxyEnv = { HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl }

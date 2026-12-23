@@ -5,6 +5,7 @@ import {
   type CloudWatchLogsSourceInfo,
   type KubernetesFilesSourceInfo,
   type DockerLogsSourceInfo,
+  type IbmMqSourceInfo,
   type KubernetesLogsSourceInfo,
   type LocalSourceInfo,
   type S3SourceInfo,
@@ -25,6 +26,7 @@ export type SavedSource =
   | DockerLogsSourceInfo
   | Omit<CloudWatchLogsSourceInfo, 'secretKeySet'>
   | SystemdJournalSourceInfo
+  | Omit<IbmMqSourceInfo, 'passwordSet' | 'passphraseSet'>
 
 /** Everything the user configured about their Sources, as saved between launches. */
 export interface Registry {

@@ -11,9 +11,11 @@ import {
   type CloudWatchLogsSourceInfo,
   type DockerLogsSourceInfo,
   type FilesWorkloadKind,
+  type IbmMqSourceInfo,
   type JournalTarget,
   type KubeContext,
   type KubernetesFilesSourceInfo,
+  type MqAuth,
   type NewSource,
   type S3SourceInfo,
   type SourceInfo,
@@ -32,6 +34,7 @@ import {
   CloudWatchLogsIcon,
   DockerLogsIcon,
   HardDriveIcon,
+  IbmMqIcon,
   KubernetesFilesIcon,
   KubernetesLogsIcon,
   SystemdJournalIcon,
@@ -321,12 +324,26 @@ function remotePath({ user, host, path: folder }: SshFilesSourceInfo, path: Sour
   return `${user ? `${user}@` : ''}${host}:${path ? `${folder === '/' ? '' : folder}/${path}` : folder}`
 }
 
-/** A PEM file of CA certificates for a Source to trust as well as the OS's own, typed or picked. */
-function CaBundleField({ value, onChange }: { value: string; onChange(path: string): void }) {
+/** A file on this computer, typed or picked, the picker showing those with `extensions` first, called `filter`. */
+function FileField({
+  label,
+  hint,
+  filter,
+  extensions,
+  value,
+  onChange
+}: {
+  label: MessageKey
+  hint: MessageKey
+  filter: MessageKey
+  extensions: string[]
+  value: string
+  onChange(path: string): void
+}) {
   const id = useId()
   const browse = async () => {
     const picked = await window.polyscope.pickFile([
-      { name: t('network.caBundle.filter'), extensions: ['pem', 'crt', 'cer'] },
+      { name: t(filter), extensions },
       { name: t('network.caBundle.allFiles'), extensions: ['*'] }
     ])
     if (picked) onChange(picked)
@@ -334,7 +351,7 @@ function CaBundleField({ value, onChange }: { value: string; onChange(path: stri
   return (
     <div className="field">
       <label className="field__label" htmlFor={id}>
-        {t('network.caBundle')}
+        {t(label)}
       </label>
       <div className="field__row">
         <input id={id} className="field__input field__input--path" value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
@@ -342,8 +359,24 @@ function CaBundleField({ value, onChange }: { value: string; onChange(path: stri
           {t('network.browse')}
         </button>
       </div>
-      <span className="field__hint">{t('network.caBundle.hint')}</span>
+      <span className="field__hint">{t(hint)}</span>
     </div>
+  )
+}
+
+/** A PEM file of CA certificates for a Source to trust as well as the OS's own, typed or picked. */
+const CaBundleField = (field: { value: string; onChange(path: string): void }) => (
+  <FileField label="network.caBundle" hint="network.caBundle.hint" filter="network.caBundle.filter" extensions={['pem', 'crt', 'cer']} {...field} />
+)
+
+/** Whether a Source's server has its TLS certificate checked, which only a Source Type offering to turn it off asks. */
+function VerifyTlsField({ value, onChange }: { value: boolean; onChange(verifyTls: boolean): void }) {
+  return (
+    <label className="field field--check">
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+      <span className="field__label">{t('network.verifyTls')}</span>
+      <span className="field__hint">{t('network.verifyTls.hint')}</span>
+    </label>
   )
 }
 
@@ -376,13 +409,6 @@ function S3Fields({ value, onChange, update, editing }: FieldsProps<S3Settings>)
       {hint && <span className="field__hint">{t(hint)}</span>}
     </label>
   )
-  const check = (key: 'pathStyle' | 'verifyTls', label: MessageKey, hint: MessageKey, fallback: boolean) => (
-    <label className="field field--check">
-      <input type="checkbox" checked={value[key] ?? fallback} onChange={(e) => onChange({ ...value, [key]: e.target.checked })} />
-      <span className="field__label">{t(label)}</span>
-      <span className="field__hint">{t(hint)}</span>
-    </label>
-  )
   return (
     <>
       {text('host', 's3Source.host', { hint: 's3Source.host.hint', mono: true })}
@@ -391,12 +417,16 @@ function S3Fields({ value, onChange, update, editing }: FieldsProps<S3Settings>)
         {text('region', 's3Source.region', { mono: true })}
       </div>
       {text('prefix', 's3Source.prefix', { hint: 's3Source.prefix.hint', mono: true })}
-      {check('pathStyle', 's3Source.pathStyle', 's3Source.pathStyle.hint', false)}
+      <label className="field field--check">
+        <input type="checkbox" checked={value.pathStyle ?? false} onChange={(e) => onChange({ ...value, pathStyle: e.target.checked })} />
+        <span className="field__label">{t('s3Source.pathStyle')}</span>
+        <span className="field__hint">{t('s3Source.pathStyle.hint')}</span>
+      </label>
 
       <AwsSignInFields value={value} onChange={onChange} update={update} editing={editing} />
 
       <CaBundleField value={value.caBundlePath ?? ''} onChange={(caBundlePath) => onChange({ ...value, caBundlePath })} />
-      {check('verifyTls', 's3Source.verifyTls', 's3Source.verifyTls.hint', true)}
+      <VerifyTlsField value={value.verifyTls ?? true} onChange={(verifyTls) => onChange({ ...value, verifyTls })} />
       <ProxyField value={value.proxyUrl ?? ''} onChange={(proxyUrl) => onChange({ ...value, proxyUrl })} />
     </>
   )
@@ -1028,6 +1058,106 @@ function unitPath({ target, user, host }: SystemdJournalSourceInfo, path: Source
   return path ? `${machine}: ${path}` : machine
 }
 
+type IbmMqSettings = Extract<NewSource, { type: 'ibmMq' }>
+
+/** The queue manager an IBM MQ Source shows, the mqweb server it's reached through, and how to sign in to it. */
+function IbmMqFields({ value, onChange, editing }: FieldsProps<IbmMqSettings>) {
+  const auth = value.auth ?? 'password'
+  // Only a secret stored for the way it signs in counts.
+  const signsInSame = editing?.type === 'ibmMq' && editing.auth === auth
+  const stored = signsInSame && (auth === 'password' ? editing.passwordSet : editing.passphraseSet)
+  const [weakSecrets, setWeakSecrets] = useState(false)
+
+  useEffect(() => {
+    void window.polyscope.secretStorageIsWeak().then(setWeakSecrets)
+  }, [])
+
+  const set = (changes: Partial<IbmMqSettings>) => onChange({ ...value, ...changes })
+  const text = (key: 'host' | 'queueManager' | 'user', label: MessageKey, hint?: MessageKey, change = (input: string) => set({ [key]: input })) => (
+    <label className="field">
+      <span className="field__label">{t(label)}</span>
+      <input className="field__input field__input--path" value={value[key] ?? ''} onChange={(e) => change(e.target.value)} spellCheck={false} />
+      {hint && <span className="field__hint">{t(hint)}</span>}
+    </label>
+  )
+  // Typed in, sent to the core once, and never shown again: the core only says whether one is stored.
+  const secret = (key: 'password' | 'passphrase', hint: MessageKey | undefined) => (
+    <label className="field">
+      <span className="field__label">{t(`sshSource.${key}`)}</span>
+      <input
+        type="password"
+        className="field__input field__input--path"
+        value={value[key] ?? ''}
+        onChange={(e) => set({ [key]: e.target.value })}
+        autoComplete="off"
+        spellCheck={false}
+      />
+      {hint && <span className="field__hint">{t(hint)}</span>}
+      {weakSecrets && <span className="field__problem">{t(`sshSource.${key}.weak`)}</span>}
+    </label>
+  )
+
+  return (
+    <>
+      {text('host', 'ibmMqSource.host', 'ibmMqSource.host.hint')}
+      {/* A new Source is named after its queue manager. */}
+      {text('queueManager', 'ibmMqSource.queueManager', undefined, (queueManager) =>
+        set({ queueManager, name: nameFollowing(value.name, value.queueManager.trim(), queueManager.trim()) })
+      )}
+      <div className="field">
+        <span className="field__label" id="mq-auth-label">
+          {t('ibmMqSource.auth')}
+        </span>
+        <div className="segmented" role="radiogroup" aria-labelledby="mq-auth-label">
+          {(['password', 'certificate'] as const satisfies MqAuth[]).map((option) => (
+            <label key={option} className="segmented__option">
+              <input type="radio" name="mq-auth" value={option} checked={auth === option} onChange={() => set({ auth: option })} />
+              {t(`ibmMqSource.auth.${option}`)}
+            </label>
+          ))}
+        </div>
+        <span className="field__hint">{t('ibmMqSource.auth.hint')}</span>
+      </div>
+      {auth === 'password' ? (
+        <>
+          {text('user', 'ibmMqSource.user')}
+          {secret('password', editing && (stored ? 'sshSource.password.stored' : 'sshSource.password.missing'))}
+        </>
+      ) : (
+        <>
+          <FileField
+            label="ibmMqSource.certFile"
+            hint="ibmMqSource.certFile.hint"
+            filter="ibmMqSource.certFile.filter"
+            extensions={['pem', 'crt', 'cer', 'p12', 'pfx']}
+            value={value.certFile ?? ''}
+            onChange={(certFile) => set({ certFile })}
+          />
+          <FileField
+            label="ibmMqSource.keyFile"
+            hint="ibmMqSource.keyFile.hint"
+            filter="ibmMqSource.keyFile.filter"
+            extensions={['pem', 'key']}
+            value={value.keyFile ?? ''}
+            onChange={(keyFile) => set({ keyFile })}
+          />
+          {secret('passphrase', stored ? 'sshSource.passphrase.stored' : 'ibmMqSource.passphrase.hint')}
+        </>
+      )}
+      <CaBundleField value={value.caBundlePath ?? ''} onChange={(caBundlePath) => set({ caBundlePath })} />
+      <VerifyTlsField value={value.verifyTls ?? true} onChange={(verifyTls) => set({ verifyTls })} />
+      <ProxyField value={value.proxyUrl ?? ''} onChange={(proxyUrl) => set({ proxyUrl })} />
+    </>
+  )
+}
+
+/** Where an IBM MQ Source's node is: its queue manager, then its Queue's name. */
+function queuePath({ queueManager }: IbmMqSourceInfo, path: SourcePath) {
+  if (!path) return queueManager
+  const [, queue] = path.split('/')
+  return `${queueManager}: ${queue === undefined ? t('messageGroup.queues') : decodeURIComponent(queue)}`
+}
+
 /** Where a Source path is in its bucket, as an `s3://` URL. */
 function objectUrl({ bucket, prefix }: S3SourceInfo, path: SourcePath) {
   return `s3://${bucket}/${[prefix, path].filter(Boolean).join('/')}`
@@ -1232,6 +1362,44 @@ export const sourceTypeUi: SourceTypeUis = {
     }),
     fullPath: unitPath,
     Fields: SystemdJournalFields
+  },
+  ibmMq: {
+    label: 'sourceType.ibmMq',
+    hint: 'sourceType.ibmMq.hint',
+    Icon: IbmMqIcon,
+    blank: () => ({
+      type: 'ibmMq',
+      name: '',
+      host: '',
+      queueManager: '',
+      auth: 'password',
+      user: '',
+      password: '',
+      certFile: '',
+      keyFile: '',
+      passphrase: '',
+      verifyTls: true,
+      caBundlePath: '',
+      proxyUrl: ''
+    }),
+    // Everything but the password or passphrase, which the renderer never has: left blank, the stored one stays.
+    settingsOf: ({ name, host, queueManager, auth, user, certFile, keyFile, verifyTls, caBundlePath, proxyUrl }) => ({
+      type: 'ibmMq',
+      name,
+      host,
+      queueManager,
+      auth,
+      user,
+      password: '',
+      certFile,
+      keyFile,
+      passphrase: '',
+      verifyTls,
+      caBundlePath,
+      proxyUrl
+    }),
+    fullPath: queuePath,
+    Fields: IbmMqFields
   }
 }
 

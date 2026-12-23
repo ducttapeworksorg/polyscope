@@ -20,6 +20,7 @@ import type {
   FollowEndReason,
   FollowEvent,
   FollowUpdate,
+  IbmMqSourceInfo,
   KubernetesFilesSourceInfo,
   KubernetesLogsSourceInfo,
   LargeFileEvent,
@@ -35,6 +36,7 @@ import type {
   NewAzureBlobSource,
   NewCloudWatchLogsSource,
   NewEnvironment,
+  NewIbmMqSource,
   NewS3Source,
   NewSource,
   NewSshFilesSource,
@@ -53,13 +55,14 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, streamHas, workloadKinds } from '@shared/core-api'
+import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
 import { defaultSettings, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
 import { awsProfileRegion, listAwsProfiles } from './aws-profiles'
 import type { AwsCredentials } from './aws-sign-in'
 import { checkConnectionString, checkSas, createAzureBlobFileSource, type AzureBlobTarget } from './azure-blob-file-source'
+import { readClientCertificate } from './client-certificate'
 import { createCloudWatchLogSource, type CloudWatchTarget } from './cloudwatch-log-source'
 import { CoreError } from './core-error'
 import { dockerEndpointOf, listDockerContexts } from './docker-contexts'
@@ -87,6 +90,7 @@ import { listNamespaces } from './kubernetes-api'
 import { createKubernetesFileSource, listWorkloads } from './kubernetes-file-source'
 import { createKubernetesLogSource } from './kubernetes-log-source'
 import { createHostKeyStore } from './host-keys'
+import { createIbmMqMessageSource, type IbmMqTarget } from './ibm-mq-message-source'
 import { createJournalLogSource, journalHostOver, thisMachine } from './journal-log-source'
 import { languageFor } from './languages'
 import { chunksOf, openLargeFile, readLastLinesBytes, lastLinesOf, type OpenLargeFile } from './large-file'
@@ -95,6 +99,7 @@ import { searchLargeFile, type LargeFileSearch } from './large-file-search'
 import { createLocalFileSource } from './local-file-source'
 import { startFollow, type Follow } from './log-follow'
 import { currentRunOf, type LogReadOptions, type LogSource, type LogStreamInfo } from './log-source'
+import type { MessageSource } from './message-source'
 import { readCaBundle } from './network-agents'
 import { createRegistryStore, emptyRegistry, type SavedSource } from './registry-store'
 import { createS3FileSource, type S3Target } from './s3-file-source'
@@ -164,6 +169,7 @@ function withDefaults(saved: SavedSource): SavedSource {
       return { ...source, host: source.host ?? '', user: source.user ?? '', auth: source.auth ?? 'agent', keyFile: source.keyFile ?? '' }
     case 'kubernetesFiles':
     case 'kubernetesLogs':
+    case 'ibmMq':
       return source
   }
 }
@@ -182,10 +188,12 @@ type Target =
   | Pick<DockerLogsSourceInfo, 'type' | 'context' | 'auth' | 'keyFile'>
   | Omit<CloudWatchLogsSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'secretKeySet'>
   | Pick<SystemdJournalSourceInfo, 'type' | 'target' | 'host' | 'user' | 'port' | 'auth' | 'keyFile'>
+  | Omit<IbmMqSourceInfo, 'id' | 'name' | 'environmentId' | 'lastNLines' | 'passwordSet' | 'passphraseSet'>
 
 type S3Settings = Extract<Target, { type: 's3' }>
 type CloudWatchSettings = Extract<Target, { type: 'cloudwatchLogs' }>
 type AzureBlobSettings = Extract<Target, { type: 'azureBlob' }>
+type IbmMqSettings = Extract<Target, { type: 'ibmMq' }>
 
 /** Whether a Source is on AWS, signing in as an S3 Source does. */
 const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 's3' | 'cloudwatchLogs' }> =>
@@ -194,7 +202,8 @@ const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is
 /**
  * The name a Source's one secret is stored under, when its settings have a use for one: a Source on AWS's secret key
  * when it signs in with keys, an Azure Blob Storage Source's connection string or SAS, an SSH Files Source's (or a Docker
- * Logs Source's, for an ssh:// host, or a systemd Journal Source's, on a host over SSH) key file passphrase or password.
+ * Logs Source's, for an ssh:// host, or a systemd Journal Source's, on a host over SSH) key file passphrase or password, an
+ * IBM MQ Source's password or client certificate's passphrase.
  */
 function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: string }) {
   if (settings.type === 's3' || settings.type === 'cloudwatchLogs') return (settings.auth ?? defaultAwsAuth(settings.type)) === 'keys' ? 'secretKey' : undefined
@@ -202,6 +211,7 @@ function secretNameOf(settings: { type: SourceTypeId; auth?: string; target?: st
     const auth = settings.auth ?? 'connectionString'
     return auth === 'azureCli' ? undefined : auth
   }
+  if (settings.type === 'ibmMq') return settings.auth === 'certificate' ? 'passphrase' : 'password'
   if (settings.type === 'systemdJournal' && settings.target !== 'ssh') return undefined
   if (settings.type !== 'sshFiles' && settings.type !== 'dockerLogs' && settings.type !== 'systemdJournal') return undefined
   const auth = settings.auth ?? (settings.type === 'sshFiles' ? 'keyFile' : 'agent')
@@ -213,6 +223,10 @@ const isBlank = (value: string | undefined) => !value?.trim()
 /** Whether a Source Type's Sources may sign in over SSH, as SSH Files Sources do, and keep a passphrase or password. */
 const signsInOverSsh = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'sshFiles' | 'dockerLogs' | 'systemdJournal' }> =>
   settings.type === 'sshFiles' || settings.type === 'dockerLogs' || settings.type === 'systemdJournal'
+
+/** Whether a Source Type's Sources may keep a passphrase or a password, whichever they sign in with. */
+const keepsPassphraseOrPassword = <S extends { type: SourceTypeId }>(settings: S): settings is Extract<S, { type: 'sshFiles' | 'dockerLogs' | 'systemdJournal' | 'ibmMq' }> =>
+  signsInOverSsh(settings) || settings.type === 'ibmMq'
 
 /** An http(s) address as a URL with a scheme (`scheme` unless given), or blank if it's blank; failing with `code` if it's neither. */
 function normaliseUrl(input: string, scheme: 'http' | 'https', code: 'INVALID_HOST' | 'INVALID_PROXY') {
@@ -343,6 +357,7 @@ function targetOf(input: NewSource): Target {
   if (input.type === 'sshFiles') return sshTargetOf(input)
   if (input.type === 'azureBlob') return azureBlobTargetOf(input)
   if (input.type === 'cloudwatchLogs') return cloudWatchTargetOf(input)
+  if (input.type === 'ibmMq') return ibmMqTargetOf(input)
   if (input.type === 'systemdJournal') {
     // As for Docker's ssh:// contexts, the agent unless told: it signs in without Polyscope holding a key or password.
     if (input.target === 'ssh') return { type: 'systemdJournal', target: 'ssh', ...sshServerSettingsOf(input, 'agent', sshWho.systemdJournal) }
@@ -391,6 +406,37 @@ function cloudWatchTargetOf(input: NewCloudWatchLogsSource): CloudWatchSettings 
     prefix: input.prefix?.trim() ?? '',
     ...awsSignInOf(input, 'A CloudWatch Logs Source'),
     endpoint: normaliseUrl(input.endpoint ?? '', 'https', 'INVALID_HOST'),
+    caBundlePath: input.caBundlePath?.trim() ?? '',
+    proxyUrl: normaliseUrl(input.proxyUrl ?? '', 'http', 'INVALID_PROXY')
+  }
+}
+
+/**
+ * An IBM MQ Source's settings, checked and trimmed: only what the chosen way of signing in uses is kept, as for a Source
+ * on AWS.
+ */
+function ibmMqTargetOf(input: NewIbmMqSource): IbmMqSettings {
+  const address = normaliseUrl(input.host ?? '', 'https', 'INVALID_HOST')
+  if (!address) throw new CoreError('HOST_REQUIRED', 'An IBM MQ Source needs the address of its mqweb server')
+  // Whatever page of mqweb the address was copied from, and without a user and password in it, which would be saved as they are.
+  const { origin, pathname } = new URL(address)
+  const host = `${origin}${pathname.replace(/\/ibmmq(\/.*)?$/, '').replace(/\/+$/, '')}`
+  const queueManager = input.queueManager?.trim() ?? ''
+  if (!queueManager) throw new CoreError('QUEUE_MANAGER_REQUIRED', 'An IBM MQ Source needs a queue manager')
+  const auth = input.auth ?? 'password'
+  const user = auth === 'password' ? (input.user?.trim() ?? '') : ''
+  if (auth === 'password' && !user) throw new CoreError('USERNAME_REQUIRED', 'An IBM MQ Source signing in with a password needs a user')
+  const certFile = auth === 'certificate' ? (input.certFile?.trim() ?? '') : ''
+  if (auth === 'certificate' && !certFile) throw new CoreError('CERTIFICATE_REQUIRED', 'An IBM MQ Source signing in with a certificate needs its file')
+  return {
+    type: 'ibmMq',
+    host,
+    queueManager,
+    auth,
+    user,
+    certFile,
+    keyFile: auth === 'certificate' ? (input.keyFile?.trim() ?? '') : '',
+    verifyTls: input.verifyTls ?? true,
     caBundlePath: input.caBundlePath?.trim() ?? '',
     proxyUrl: normaliseUrl(input.proxyUrl ?? '', 'http', 'INVALID_PROXY')
   }
@@ -462,6 +508,17 @@ async function s3TargetOf(settings: S3Settings, secretKey?: string): Promise<S3T
   return { host, bucket, prefix, region, pathStyle, credentials, verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
 }
 
+/** What an IBM MQ Message Source needs to reach its queue manager: the settings, with the password or client certificate, and CA bundle, read in. */
+async function ibmMqTargetReadIn(settings: IbmMqSettings, secret?: string): Promise<IbmMqTarget> {
+  const { host, queueManager, auth, user, certFile, keyFile, verifyTls, proxyUrl } = settings
+  const signInWith = async (): Promise<IbmMqTarget['signIn']> => {
+    if (auth === 'certificate') return { certificate: await readClientCertificate({ certFile, keyFile, ...(secret !== undefined && { passphrase: secret }) }) }
+    if (secret === undefined) throw new CoreError('PASSWORD_REQUIRED', 'No password is stored for this Source')
+    return { user, password: secret }
+  }
+  return { host, queueManager, signIn: await signInWith(), verifyTls, proxyUrl, ...(await caBundleOf(settings)) }
+}
+
 /**
  * A Log Source's node, and those folded into it, without the status or restarts its Source Type doesn't offer, nor the
  * restarts a Log Stream says it lacks.
@@ -493,8 +550,8 @@ export interface CoreSaves {
   saveLogCopy(text: string, target: string): Promise<SaveCopyStarted>
 }
 
-/** What a Connected Source reads from: files, or Log Streams. */
-type Backend = { kind: 'files'; fileSource: FileSource } | { kind: 'logs'; logSource: LogSource }
+/** What a Connected Source reads from: files, Log Streams, or a broker's Messages. */
+type Backend = { kind: 'files'; fileSource: FileSource } | { kind: 'logs'; logSource: LogSource } | { kind: 'messages'; messageSource: MessageSource }
 
 export interface CoreOptions {
   /** Where the registry is saved between launches; without it, nothing outlives the core. */
@@ -665,7 +722,7 @@ export function createCore(options: CoreOptions = {}): Core {
     if (isAwsSource(source)) return { ...source, secretKeySet: (await secrets.get(source.id, 'secretKey')) !== undefined }
     const stored = async (name: string) => secretNameOf(source) === name && (await secrets.get(source.id, name)) !== undefined
     if (source.type === 'azureBlob') return { ...source, connectionStringSet: await stored('connectionString'), sasSet: await stored('sas') }
-    if (signsInOverSsh(source)) {
+    if (keepsPassphraseOrPassword(source)) {
       return { ...source, passphraseSet: await stored('passphrase'), passwordSet: await stored('password') }
     }
     return source
@@ -712,14 +769,14 @@ export function createCore(options: CoreOptions = {}): Core {
   /** `run` with a Connected Source's File Source, as withBackend runs it. */
   const withFileSource = <T>(sourceId: string, path: SourcePath, run: (fileSource: FileSource) => Promise<T>) =>
     withBackend(sourceId, (backend) => {
-      if (backend.kind !== 'files') throw new CoreError('NOT_A_FILE', `A Log Source has no files: ${path}`)
+      if (backend.kind !== 'files') throw new CoreError('NOT_A_FILE', `A ${backend.kind === 'logs' ? 'Log' : 'Message'} Source has no files: ${path}`)
       return run(backend.fileSource)
     })
 
   /** `run` with a Connected Source's Log Source, as withBackend runs it. */
   const withLogSource = <T>(sourceId: string, path: SourcePath, run: (logSource: LogSource) => Promise<T>) =>
     withBackend(sourceId, (backend) => {
-      if (backend.kind !== 'logs') throw new CoreError('NOT_A_LOG_STREAM', `A File Source has no Log Streams: ${path}`)
+      if (backend.kind !== 'logs') throw new CoreError('NOT_A_LOG_STREAM', `A ${backend.kind === 'files' ? 'File' : 'Message'} Source has no Log Streams: ${path}`)
       return run(backend.logSource)
     })
 
@@ -973,7 +1030,10 @@ export function createCore(options: CoreOptions = {}): Core {
   }
 
   /** What a backend holds open, like an SSH connection, if anything: to close, or to hear it drop. */
-  const heldOpen = (backend: Backend) => (backend.kind === 'files' ? backend.fileSource : backend.logSource)
+  const heldOpen = (backend: Backend): Pick<FileSource & LogSource, 'close' | 'onDropped'> =>
+    backend.kind === 'files' ? backend.fileSource
+    : backend.kind === 'logs' ? backend.logSource
+    : backend.messageSource
 
   /** Lets go of what a backend holds open, like an SSH connection. */
   const closeBackend = (backend: Backend) => heldOpen(backend).close?.()
@@ -1146,9 +1206,22 @@ export function createCore(options: CoreOptions = {}): Core {
     return [...nodes.toSorted((a, b) => rank(a) - rank(b) || byName.compare(a.name, b.name)), ...more]
   }
 
+  /** A page of a Message Source node's children, in its order, showing only what its Source Type offers. */
+  const listMessageNodes = async (messageSource: MessageSource, path: SourcePath, cursor?: string): Promise<TreeNode[]> => {
+    const page = await messageSource.listPage(path, cursor)
+    const nodes = page.nodes.map((node) => {
+      const shown = { ...node }
+      if (shown.kind === 'queue' && !messageSource.capabilities.queueDepth) delete shown.depth
+      return shown
+    })
+    return page.cursor === undefined ? nodes : [...nodes, { kind: 'more', path, cursor: page.cursor }]
+  }
+
   /** Lists a node's children in whichever kind of Source it is. */
   const listBackend = (backend: Backend, path: SourcePath, cursor?: string) =>
-    backend.kind === 'files' ? listNodes(backend.fileSource, path, cursor) : listLogNodes(backend.logSource, path, cursor)
+    backend.kind === 'files' ? listNodes(backend.fileSource, path, cursor)
+    : backend.kind === 'logs' ? listLogNodes(backend.logSource, path, cursor)
+    : listMessageNodes(backend.messageSource, path, cursor)
 
   /** Opens a Local File Source at its root folder, once it's clear the folder is there. */
   const reachLocal = async ({ rootPath, showHidden }: Extract<Target, { type: 'local' }>) => {
@@ -1268,8 +1341,20 @@ export function createCore(options: CoreOptions = {}): Core {
     return { ...logSource, close: () => connection.close(), onDropped: (listener) => connection.onDrop(listener) }
   }
 
+  /** Opens an IBM MQ Source's queue manager, once it has listed its Queues, which is all that shows it's there, and that signing in gave a role to. */
+  const reachIbmMq = async (target: IbmMqSettings, secret?: string) => {
+    const messageSource = createIbmMqMessageSource(await ibmMqTargetReadIn(target, secret))
+    try {
+      await messageSource.listPage(queuesPath)
+    } catch (error) {
+      messageSource.close?.()
+      throw error
+    }
+    return messageSource
+  }
+
   /**
-   * Opens a Source's File or Log Source and lists its root: what connecting, or testing a connection, has to get through.
+   * Opens a Source's File, Log or Message Source and lists its root: what connecting, or testing a connection, has to get through.
    * An S3 Source signing in with keys needs its `secret` key, and an Azure Blob Storage Source its connection string or SAS, as
    * an SSH Files Source with an encrypted key file needs its passphrase; S3 and Azure Blob Storage Sources prove they can
    * sign in by listing.
@@ -1288,6 +1373,7 @@ export function createCore(options: CoreOptions = {}): Core {
       serverVersion = engine.version
     } else if (target.type === 'cloudwatchLogs') backend = { kind: 'logs', logSource: createCloudWatchLogSource(await cloudWatchTargetReadIn(target, secret)) }
     else if (target.type === 'systemdJournal') backend = { kind: 'logs', logSource: await reachJournal(target, secret) }
+    else if (target.type === 'ibmMq') backend = { kind: 'messages', messageSource: await reachIbmMq(target, secret) }
     else backend = { kind: 'logs', logSource: await reachKubernetes(target) }
     try {
       return { backend, nodes: await listBackend(backend, ''), ...(serverVersion !== undefined && { serverVersion }) }
@@ -1311,7 +1397,7 @@ export function createCore(options: CoreOptions = {}): Core {
           ? name === 'sas'
             ? input.sas
             : input.connectionString
-          : signsInOverSsh(input)
+          : keepsPassphraseOrPassword(input)
           ? name === 'password'
             ? input.password
             : input.passphrase
@@ -1339,8 +1425,8 @@ export function createCore(options: CoreOptions = {}): Core {
     if (target.type === 'kubernetesLogs' || target.type === 'kubernetesFiles' || (target.type === 'systemdJournal' && target.target === 'thisMachine')) {
       return { saved: { ...target, name, ...label } }
     }
-    // A Source on AWS, an SSH Files, a Docker Logs or a systemd Journal Source isn't reached until it's connected: it may be
-    // saved while its server, its engine's ssh:// host, or its host, is away.
+    // A Source on AWS, an SSH Files, a Docker Logs, a systemd Journal or an IBM MQ Source isn't reached until it's
+    // connected: it may be saved while its server, its engine's ssh:// host, or its host, is away.
     const typed = await secretFor(input)
     if (isAwsSource(target) && target.auth === 'keys' && typed === undefined && (await secretFor(input, editing)) === undefined) {
       throw new CoreError('SECRET_KEY_REQUIRED', `${target.type === 's3' ? 'An S3' : 'A CloudWatch Logs'} Source needs a secret key`)
@@ -1356,6 +1442,9 @@ export function createCore(options: CoreOptions = {}): Core {
         // A host needing what Polyscope doesn't support may not by the time it's connected: the config may change.
         if (!(error instanceof CoreError && error.code === 'UNSUPPORTED_SSH_OPTION')) throw error
       })
+    }
+    if (target.type === 'ibmMq' && target.auth === 'password' && typed === undefined && (await secretFor(input, editing)) === undefined) {
+      throw new CoreError('PASSWORD_REQUIRED', 'An IBM MQ Source signing in with a password needs one')
     }
     if (overSsh?.server.auth === 'password' && typed === undefined && (await secretFor(input, editing)) === undefined) {
       throw new CoreError('PASSWORD_REQUIRED', `${overSsh.who} signing in with a password needs one`)

@@ -1,6 +1,6 @@
 # Polyscope for VS Code
 
-**Read files and logs wherever they live, without leaving VS Code.** Browse a local folder, a folder on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, or a Linux host's systemd journal, all from one sidebar and all read the same way.
+**Read files and logs wherever they live, without leaving VS Code.** Browse a local folder, a folder on a server, an S3 bucket, an Azure blob container, the files inside a Kubernetes pod, every container log in a namespace or on a Docker engine, the CloudWatch logs of an AWS region, a Linux host's systemd journal, or the Queues of an IBM MQ queue manager, all from one sidebar and all read the same way.
 
 Chasing a problem across systems usually means a terminal per place: `tail -f` for a server's files, `aws s3 cp` for archived logs, `kubectl logs` and `kubectl exec … cat` for a cluster, `docker logs` per container, the CloudWatch console one log stream at a time, `journalctl -u` for a server's services. Polyscope puts them in one tree, opens them in the editor you already know, and never writes to any of them.
 
@@ -8,7 +8,7 @@ Chasing a problem across systems usually means a terminal per place: `tail -f` f
 
 ## Features
 
-- **Every place in one sidebar.** Local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside pods, pod logs, Docker container logs, CloudWatch logs and systemd journals, each configured once as a **Source**.
+- **Every place in one sidebar.** Local folders, folders on servers over SSH, S3-compatible buckets, Azure blob containers, files inside pods, pod logs, Docker container logs, CloudWatch logs, systemd journals and IBM MQ Queues, each configured once as a **Source**.
 - **Logs that keep up.** Follow a container's log, or a growing file, live. Pause to read, and pick up where you left off. A crashed container's **Previous Log** is a toggle away, in the same tab.
 - **Files of any size.** A multi-gigabyte file opens end-first in a paged viewer, without downloading all of it. Compressed files (`.gz`, `.zst`) open decompressed.
 - **Always know where you are.** Label Sources with an **Environment** like *prod* or *staging*. Its colour tints every tab from that Source, so a file from prod stands out.
@@ -30,6 +30,7 @@ Chasing a problem across systems usually means a terminal per place: `tail -f` f
 | **Docker Logs** | The logs of every container on a Docker engine, or Podman, grouped by Compose project and service, with container health and restarts | Your Docker contexts, as `docker` does (local socket, TCP with TLS, or SSH) |
 | **CloudWatch Logs** | The log groups of an AWS region, each opening as one log of all its streams, or stream by stream, without calling any API billed per use | An AWS profile (SSO included), or access keys |
 | **systemd Journal** | The journal of every system unit that has logged on a Linux host, with its active state, read over SSH or on this machine | Over SSH, as SSH Files does; on this machine, your own user |
+| **IBM MQ** | The Queues of a queue manager, with how many Messages are waiting on each and the Dead-letter Queue marked, through its mqweb server | A user and password, or a client certificate |
 
 ![An SSH Files Source on a server's /var/log, with its nginx logs open in VS Code's editor](https://raw.githubusercontent.com/ducttapeworksorg/polyscope/main/docs/images/vscode-ssh-files.png)
 
@@ -71,7 +72,7 @@ Setting `security.restrictUNCAccess` to `false` lifts the restriction for every 
 
 ## Secrets and settings
 
-AWS secret keys (S3 and CloudWatch Logs), Azure connection strings and SASs, and SSH passwords and key passphrases (SSH Files, Docker Logs and systemd Journal), are kept in VS Code's secret storage, encrypted by your operating system's keychain where it has one. Polyscope for VS Code keeps its own Sources and settings, apart from the desktop app's. The gear at the top of the sidebar opens them.
+AWS secret keys (S3 and CloudWatch Logs), Azure connection strings and SASs, SSH passwords and key passphrases (SSH Files, Docker Logs and systemd Journal), and IBM MQ passwords and client certificate passphrases, are kept in VS Code's secret storage, encrypted by your operating system's keychain where it has one. Polyscope for VS Code keeps its own Sources and settings, apart from the desktop app's. The gear at the top of the sidebar opens them.
 
 ![Polyscope's Settings in the VS Code sidebar](https://raw.githubusercontent.com/ducttapeworksorg/polyscope/main/docs/images/vscode-settings.png)
 

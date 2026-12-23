@@ -173,14 +173,15 @@ export async function startTlsFront(endpoint: string) {
 }
 
 /**
- * Serves the HTTP server on the Unix socket (or named pipe) `socketPath` over TLS on 127.0.0.1, as a Docker Engine run
- * with --tlsverify serves its API: only to clients showing a certificate the private test CA issued. Gives the PEM a
- * client needs, as a Docker context keeps it: the CA to trust (`ca`), and its certificate and key (`cert`, `key`).
+ * Serves the HTTP server on `upstream`, a Unix socket (or named pipe) or a port of 127.0.0.1, over TLS on 127.0.0.1, as a
+ * Docker Engine run with --tlsverify serves its API: only to clients showing a certificate the private test CA issued.
+ * Gives the PEM a client needs, as a Docker context keeps it: the CA to trust (`ca`), and its certificate and key
+ * (`cert`, `key`).
  */
-export async function startMutualTlsFront(socketPath: string) {
+export async function startMutualTlsFront(upstream: string | number) {
   const { ca, issuingCa, cert, key, clientCert, clientKey } = await (certificates ??= createCertificates())
   const server = createTlsServer({ cert: [cert, issuingCa].join('\n'), key, ca: [ca], requestCert: true, rejectUnauthorized: true }, (socket) =>
-    splice(socket, connect(socketPath))
+    splice(socket, typeof upstream === 'number' ? connect(upstream, '127.0.0.1') : connect(upstream))
   )
   const listening = await listen(server)
   return {
