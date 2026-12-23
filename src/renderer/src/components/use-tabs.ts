@@ -43,6 +43,7 @@ import {
   type LogFailed,
   type LogShown,
   type LogTooLarge,
+  type ShownAs,
   type TabContent,
   type Workspace
 } from '../workspace'
@@ -258,7 +259,11 @@ export function useTabs({ onSourcesChanged }: Options) {
     if (!tab) return
     if (isLog(tab.file)) return reopenLog(key)
     if (tab.file.view === 'messages') return peekAgain(key)
-    if (tab.file.view === 'message') return openAs ? decodeMessage(key, openAs) : readMessageAgain(key)
+    if (tab.file.view === 'message') {
+      if (!openAs) return readMessageAgain(key)
+      const pretty = tab.openAs?.pretty
+      return showMessageAs(key, { ...openAs, ...(pretty && { pretty }) })
+    }
     const options = openAs ?? tab.openAs ?? {}
     setOpenError(null)
     setWorkspace((ws) => pinTab(ws, key))
@@ -323,20 +328,27 @@ export function useTabs({ onSourcesChanged }: Options) {
     }
   }
 
-  /** Shows a Message's payload in another encoding, from what was Peeked: its broker isn't asked again. */
-  const decodeMessage = async (key: string, { encoding }: OpenOptions) => {
+  /** Shows a Message's payload another way (in another encoding, pretty-printed), from what was Peeked: its broker isn't asked again. */
+  const showMessageAs = async (key: string, { encoding, pretty }: ShownAs) => {
     const file = findTab(workspace, key)?.file
-    if (file?.view !== 'message' || file.payload.state !== 'read') return
-    // Apart from reading it again, which goes on, and is then shown in this encoding.
-    const isLatest = startFetch(`${key} encoding`)
+    if (file?.view !== 'message' || file.payload.state === 'unreadable') return
+    const { bytes, contentType } = file.payload
+    // Apart from reading it again, which goes on, and is then shown this way.
+    const isLatest = startFetch(`${key} shown as`)
     setOpenError(null)
-    setWorkspace((ws) => setOpenAs(ws, key, encoding ? { encoding } : {}))
+    setWorkspace((ws) => setOpenAs(ws, key, { ...(encoding && { encoding }), ...(pretty && { pretty }) }))
     try {
-      const payload = await core.decodePayload(file.payload, encoding)
+      const payload = await core.decodePayload({ bytes, ...(contentType !== undefined && { contentType }) }, encoding, { pretty: pretty ?? false })
       if (isLatest()) setWorkspace((ws) => showPayload(ws, key, payload))
     } catch (error) {
       if (isLatest()) setOpenError(describeError(error))
     }
+  }
+
+  /** Pretty-prints a Message's payload, or shows it as it came again. */
+  const togglePretty = (key: string) => {
+    const tab = findTab(workspace, key)
+    if (tab) void showMessageAs(key, { ...tab.openAs, pretty: !tab.openAs?.pretty })
   }
 
   /** Peeks a tab's Message again, pinning the tab: once it has left its Queue, the tab keeps what it shows and says so. */
@@ -352,10 +364,11 @@ export function useTabs({ onSourcesChanged }: Options) {
       const file = await core.openMessage(tab.source.id, queuePath, name)
       if (!isLatest()) return
       if (!isSameMessage(shown, file)) return setWorkspace((ws) => markMessageGone(ws, key))
-      // In the encoding picked by now, which may have been while it was read.
-      const encoding = findTab(latestWorkspace.current, key)?.openAs?.encoding
-      const payload = encoding && file.payload.state === 'read' ? await core.decodePayload(file.payload, encoding) : file.payload
-      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, { ...file, payload }, encoding ? { encoding } : {}))
+      // The way picked by now, which may have been while it was read.
+      const openAs = findTab(latestWorkspace.current, key)?.openAs ?? {}
+      const { encoding, pretty = false } = openAs
+      const payload = (encoding || pretty) && file.payload.state !== 'unreadable' ? await core.decodePayload(file.payload, encoding, { pretty }) : file.payload
+      if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, { ...file, payload }, openAs))
     } catch (error) {
       if (!isLatest()) return
       if (error instanceof CoreCallError && error.code === 'MESSAGE_GONE') setWorkspace((ws) => markMessageGone(ws, key))
@@ -560,6 +573,7 @@ export function useTabs({ onSourcesChanged }: Options) {
     toggleTimestamps,
     toggleUtc,
     toggleWrap,
+    togglePretty,
     toggleLevel,
     loadEarlier,
     noteDroppedLines

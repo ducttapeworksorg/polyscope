@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import type { CoreResult, SaveCopyStarted, SourceInfo, SourcePath } from '@shared/core-api'
+import type { CoreResult, OpenedMessage, SaveCopyStarted, SourceInfo, SourcePath } from '@shared/core-api'
 import { core } from '../core-client'
 import { logCopyOf } from '../log-copy'
+import { messageCopyOf } from '../message-copy'
 import { dismissSave, noSaveCopies, noteSaveEvent, startSave, type ShownSave } from '../save-copies'
-import { tabName, type OpenTab } from '../workspace'
+import { shortId, tabName, type OpenTab } from '../workspace'
 
 /** How long a save that's done stays shown, in milliseconds; one that failed stays until dismissed. */
 const savedShownFor = 6_000
@@ -18,6 +19,11 @@ export interface SaveCopiesModel {
    * is of and when, then saves them there one per line.
    */
   saveLogCopy(tab: OpenTab, lines: string[]): Promise<void>
+  /**
+   * "Save a copy…" of a Message: asks where, suggesting its ID, then saves its payload's bytes there, and its properties
+   * beside it if asked.
+   */
+  saveMessageCopy(message: OpenedMessage, withProperties: boolean): Promise<void>
   cancel(saveId: string): void
   dismiss(saveId: string): void
 }
@@ -67,6 +73,10 @@ export function useSaveCopies(): SaveCopiesModel {
     saveLogCopy: (tab: OpenTab, lines: string[]) => {
       const copy = logCopyOf(tab, lines, new Date())
       return copy ? showSave(tabName(tab), () => window.polyscope.saveLogCopy(copy.name, copy.text)) : Promise.resolve()
+    },
+    saveMessageCopy: (message: OpenedMessage, withProperties: boolean) => {
+      const saving = messageCopyOf(message, withProperties)
+      return saving ? showSave(shortId(message.name), () => window.polyscope.saveMessageCopy(saving.name, saving.copy)) : Promise.resolve()
     },
     cancel: (saveId) => void core.cancelSaveCopy(saveId).catch(() => undefined),
     dismiss: (saveId) => setSaves((current) => dismissSave(current, saveId))

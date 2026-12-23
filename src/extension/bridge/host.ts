@@ -1,4 +1,4 @@
-import type { CoreApi, CoreEvents, CoreMethod, CoreResult, SaveCopyStarted, SourcePath } from '@shared/core-api'
+import type { CoreApi, CoreEvents, CoreMethod, CoreResult, MessageCopy, SaveCopyStarted, SourcePath } from '@shared/core-api'
 import { isRecord } from '@shared/settings'
 import type { AppLog } from '../../main/app-log'
 import { callCore } from '../../main/core-call'
@@ -14,6 +14,8 @@ export interface HostShell {
   saveCopy(sourceId: string, path: SourcePath): Promise<CoreResult<SaveCopyStarted | null>>
   /** "Save a copy…" of a log view's lines, suggesting `name`, as saveCopy saves a file. */
   saveLogCopy(name: string, text: string): Promise<CoreResult<SaveCopyStarted | null>>
+  /** "Save a copy…" of a Message's payload, suggesting `name`, and its properties if `copy` has them, as saveCopy saves a file. */
+  saveMessageCopy(name: string, copy: MessageCopy): Promise<CoreResult<SaveCopyStarted | null>>
   appVersion(): Promise<string>
   openExtensionSettings(): Promise<void>
   open(request: OpenRequest): Promise<void>
@@ -101,6 +103,7 @@ export function serveBridge({ core, log, shell, post }: Options) {
     copyText: (text) => shell.copyText(text),
     saveCopy: (sourceId, path) => shell.saveCopy(sourceId, path),
     saveLogCopy: (name, text) => shell.saveLogCopy(name, text),
+    saveMessageCopy: (name, copy) => shell.saveMessageCopy(name, copy),
     appVersion: () => shell.appVersion(),
     openExtensionSettings: () => shell.openExtensionSettings(),
     // The editor's marketplace updates an Extension Copy.

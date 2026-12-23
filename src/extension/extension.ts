@@ -106,6 +106,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
     copyText: async (text) => env.clipboard.writeText(text),
     saveCopy: (sourceId, path) => saveWith('saveCopy', suggestedName(path), (target) => core.saveCopy(sourceId, path, target)),
     saveLogCopy: (name, text) => saveWith('saveLogCopy', suggestedName(name), (target) => core.saveLogCopy(text, target)),
+    saveMessageCopy: (name, copy) => saveWith('saveMessageCopy', suggestedName(name), (target) => core.saveMessageCopy(copy, target)),
     appVersion: async () => context.extension.packageJSON.version as string,
     async openExtensionSettings() {
       await commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`)

@@ -99,9 +99,14 @@ const isJson = (text: string) => {
   }
 }
 
+const mediaTypeOf = (contentType: string) => contentType.split(';')[0]!.trim().toLowerCase()
+
+/** Whether a content type says that what it's of is text, whatever its bytes look like. */
+export const isTextType = (contentType = '') => /^text\/|[/+](json|xml)$/.test(mediaTypeOf(contentType))
+
 /** The language of a Message's payload, which has no name to go by: what its content type says, or else what it looks like. */
 export function payloadLanguageOf(text: string, contentType = ''): LanguageId {
-  const type = contentType.split(';')[0]!.trim().toLowerCase()
+  const type = mediaTypeOf(contentType)
   if (/[/+]json$/.test(type)) return 'json'
   if (/[/+]xml$/.test(type)) return 'xml'
   const trimmed = text.trim()

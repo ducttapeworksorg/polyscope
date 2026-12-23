@@ -44,7 +44,7 @@ export function App() {
   const { workspace, activeTab, setWorkspace } = tabsModel
   const update = useUpdateStatus()
   const saveCopies = useSaveCopies()
-  const { saveCopy, saveLogCopy } = saveCopies
+  const { saveCopy, saveLogCopy, saveMessageCopy } = saveCopies
   const version = useAppVersion()
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth()
   const sidebarRef = useRef<HTMLElement>(null)
@@ -153,6 +153,7 @@ export function App() {
           panelId={panelId}
           onSaveCopy={(tab) => void saveCopy(tab.source, tab.file.path, tab.file.name)}
           onSaveLogCopy={(tab, lines) => void saveLogCopy(tab, lines)}
+          onSaveMessageCopy={(message, withProperties) => void saveMessageCopy(message, withProperties)}
         >
           <div className="viewer__empty">
             <ApertureMark />

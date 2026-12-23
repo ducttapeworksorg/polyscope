@@ -1,7 +1,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, clipboard, dialog, ipcMain, type BrowserWindow, type FileFilter, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
-import type { CoreApi, CoreEvents, CoreResult, SaveCopyStarted } from '@shared/core-api'
+import type { CoreApi, CoreEvents, CoreResult, MessageCopy, SaveCopyStarted } from '@shared/core-api'
+import { isRecord } from '@shared/settings'
 import type { UpdateStatus } from '@shared/updates'
 import type { AppLog } from './app-log'
 import { callCore, resultOf } from './core-call'
@@ -27,7 +28,7 @@ export function forwardCoreEvents(core: CoreEvents, getWindow: () => BrowserWind
 
 /**
  * "Save a copy…": asks where to save a Source's file, suggesting its name in the Downloads folder, then has the core
- * save it there; likewise a log view's lines, under the name the renderer suggests. The renderer names what to save,
+ * save it there; likewise a log view's lines, or a Message, under the name the renderer suggests. The renderer names what to save,
  * never where it goes: only the dialog the user answers does.
  */
 export function registerSaveCopyIpc(core: CoreSaves, log: AppLog, getWindow: () => BrowserWindow | null): void {
@@ -54,7 +55,17 @@ export function registerSaveCopyIpc(core: CoreSaves, log: AppLog, getWindow: () 
     if (!target) return { ok: true, value: null }
     return resultOf(log, 'saveLogCopy', () => core.saveLogCopy(text, target))
   })
+
+  ipcMain.handle('shell:saveMessageCopy', async (_event, name: unknown, copy: unknown): Promise<CoreResult<SaveCopyStarted | null>> => {
+    if (typeof name !== 'string' || !isMessageCopy(copy)) return { ok: false, code: 'UNKNOWN', message: 'Not a Message to save' }
+    const target = await askWhere(suggestedName(name))
+    if (!target) return { ok: true, value: null }
+    return resultOf(log, 'saveMessageCopy', () => core.saveMessageCopy(copy, target))
+  })
 }
+
+const isMessageCopy = (value: unknown): value is MessageCopy =>
+  isRecord(value) && typeof value['bytes'] === 'string' && (value['properties'] === undefined || isRecord(value['properties']))
 
 const isFileFilter = (value: unknown): value is FileFilter =>
   typeof value === 'object' &&

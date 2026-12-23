@@ -48,6 +48,8 @@ To keep a file on your computer, say to attach it to a bug report or keep it bef
 - A save that's cancelled, or that fails partway (say, when the connection drops), leaves nothing behind and says why. A file you chose to replace stays as it was.
 - Only the place you chose is written to. Polyscope never changes the Source itself.
 
+A log and a Message have a **Save a copy…** of their own: see [Save a copy of a log](#save-a-copy-of-a-log) and [Reading a Message](sources.md#reading-a-message).
+
 ## Logs
 
 A container's log, a CloudWatch log, or a systemd unit's journal opens with a toolbar:

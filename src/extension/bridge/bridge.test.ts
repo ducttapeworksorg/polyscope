@@ -72,6 +72,7 @@ beforeEach(async () => {
     open: async () => {},
     saveCopy: async () => ({ ok: true, value: null }),
     saveLogCopy: async () => ({ ok: true, value: null }),
+    saveMessageCopy: async () => ({ ok: true, value: null }),
     retitle: async () => {},
     sourcesChanged: () => {},
     ownViewer: async () => true,
@@ -143,7 +144,7 @@ describe('the host’s own calls over the bridge', () => {
     expect(opened).toEqual([request])
   })
 
-  it('pass saving a copy of a file or a log’s lines to the host, which asks where, and carry back how it started', async () => {
+  it('pass saving a copy of a file, a log’s lines or a Message to the host, which asks where, and carry back how it started', async () => {
     const asked: unknown[][] = []
     shell.saveCopy = async (...args) => {
       asked.push(['saveCopy', ...args])
@@ -154,11 +155,18 @@ describe('the host’s own calls over the bridge', () => {
       return { ok: true, value: null }
     }
 
+    shell.saveMessageCopy = async (...args) => {
+      asked.push(['saveMessageCopy', ...args])
+      return { ok: true, value: null }
+    }
+
     expect(await bridge.saveCopy('abc', 'logs/app.log')).toEqual({ ok: true, value: { saveId: 's1', target: '/picked/app.log' } })
     expect(await bridge.saveLogCopy('web-2026-10-18-090507.log', 'a\nb\n')).toEqual({ ok: true, value: null })
+    expect(await bridge.saveMessageCopy('m.json', { bytes: 'e30=', properties: { id: 'm' } })).toEqual({ ok: true, value: null })
     expect(asked).toEqual([
       ['saveCopy', 'abc', 'logs/app.log'],
-      ['saveLogCopy', 'web-2026-10-18-090507.log', 'a\nb\n']
+      ['saveLogCopy', 'web-2026-10-18-090507.log', 'a\nb\n'],
+      ['saveMessageCopy', 'm.json', { bytes: 'e30=', properties: { id: 'm' } }]
     ])
   })
 

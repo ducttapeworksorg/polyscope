@@ -15,6 +15,7 @@ import type {
   MessageDetails,
   OpenedMessage,
   PayloadText,
+  ShownPayload,
   PeekedQueue,
   SourceInfo,
   SourcePath
@@ -163,6 +164,12 @@ export function eventsOfRow(node: LogNode): LogStreamNode | undefined {
   return { kind: 'logStream', name: node.name, path, capabilities: kubernetesEventsCapabilities, kubernetes: { kind: 'events' } }
 }
 
+/** How a tab shows what it's of, instead of the way the core would pick. */
+export interface ShownAs extends OpenOptions {
+  /** Pretty-prints a Message's payload, if it's JSON or XML. */
+  pretty?: boolean
+}
+
 /** A file or Log Stream open in the viewer. Tabs live only in the renderer and are never persisted. */
 export interface OpenTab {
   key: string
@@ -171,7 +178,7 @@ export interface OpenTab {
   /** A tab that isn't pinned is the preview tab: the next file opened replaces it. */
   pinned: boolean
   /** How the file was last asked to be opened, e.g. in another encoding; reloads open it the same way. */
-  openAs?: OpenOptions
+  openAs?: ShownAs
   /** The language the user picked, highlighting the file instead of the detected one. */
   language?: LanguageId
   /** A log tab's Follow while it goes on: the one its content came with. */
@@ -504,7 +511,7 @@ function updateTab(ws: Workspace, key: string, change: Partial<OpenTab> | ((tab:
  * Puts a freshly read file in its tab, remembering how it was read (e.g. in an encoding picked for
  * it) so reloads read it the same way. Like any change to a tab, it pins it.
  */
-export function reopenTab(ws: Workspace, key: string, file: TabContent, openAs: OpenOptions = {}): Workspace {
+export function reopenTab(ws: Workspace, key: string, file: TabContent, openAs: ShownAs = {}): Workspace {
   return updateTab(ws, key, (tab) => {
     // Read afresh, so from a pod, or a Message, that's there.
     const { podGone: _, messageGone: __, ...reopened } = tab
@@ -518,14 +525,17 @@ export const markPodGone = (ws: Workspace, key: string, pod: string): Workspace 
 /** Marks a Message's tab as showing what was last Peeked of a Message that has since left its Queue. */
 export const markMessageGone = (ws: Workspace, key: string): Workspace => updateTab(ws, key, { messageGone: true })
 
-/** Notes how a tab's Message is asked to be decoded, for when it's read again too, and pins the tab. */
-export const setOpenAs = (ws: Workspace, key: string, openAs: OpenOptions): Workspace => updateTab(ws, key, { openAs, pinned: true })
+/** Notes how a tab's Message is asked to be shown, for when it's read again too, and pins the tab. */
+export const setOpenAs = (ws: Workspace, key: string, openAs: ShownAs): Workspace => updateTab(ws, key, { openAs, pinned: true })
+
+/** A Message's payload's bytes, in base64; undefined for one that can't be read. */
+const bytesOf = ({ payload }: OpenedMessage) => (payload.state === 'unreadable' ? undefined : payload.bytes)
 
 /** Shows a Message's payload as decoded another way; nothing if its tab has since been given another payload. */
-export const showPayload = (ws: Workspace, key: string, payload: PayloadText): Workspace =>
+export const showPayload = (ws: Workspace, key: string, payload: ShownPayload): Workspace =>
   updateTab(ws, key, (tab) => {
     const { file } = tab
-    const shows = file.view === 'message' && file.payload.state === 'read' && file.payload.bytes === payload.bytes
+    const shows = file.view === 'message' && bytesOf(file) === payload.bytes
     return shows ? { ...tab, file: { ...file, payload } } : tab
   })
 
@@ -534,7 +544,14 @@ export const showPayload = (ws: Workspace, key: string, payload: PayloadText): W
  * taken, which only its payload tells.
  */
 export const isSameMessage = (shown: OpenedMessage, read: OpenedMessage) =>
-  !shown.idShared || (shown.payload.state === 'read' && read.payload.state === 'read' ? shown.payload.bytes === read.payload.bytes : shown.payload.state === read.payload.state)
+  !shown.idShared || bytesOf(shown) === bytesOf(read)
+
+/** Whether a Message's payload is of a kind that can be pretty-printed: JSON or XML. */
+export const offersPretty = ({ payload }: OpenedMessage) => payload.state === 'read' && (payload.language === 'json' || payload.language === 'xml')
+
+/** Whether a Message's tab was asked to pretty-print a payload that couldn't be, not being well-formed. */
+export const prettyFailed = ({ file, openAs }: Pick<OpenTab, 'file' | 'openAs'>) =>
+  file.view === 'message' && openAs?.pretty === true && offersPretty(file) && file.payload.state === 'read' && !file.payload.pretty
 
 /** The text the editor shows of a file open in it, or of a Message, with its encoding and detected language; undefined for anything else. */
 export const editorTextOf = (file: TabContent): Pick<PayloadText, 'content' | 'encoding' | 'language'> | undefined =>

@@ -62,7 +62,7 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
   const { Icon, fullPath } = uiFor(source.type)
   const text = editorTextOf(file)
   const language = text ? (activeTab.language ?? text.language) : null
-  const size = file.view === 'message' ? (file.payload.state === 'read' ? file.payload.size : undefined) : 'size' in file ? file.size : undefined
+  const size = file.view === 'message' ? (file.payload.state === 'unreadable' ? undefined : file.payload.size) : 'size' in file ? file.size : undefined
   const shownPicker = picker?.tabKey === activeTab.key ? picker : null
 
   // A Large File's lines are found by their line feed bytes, which UTF-16 doesn't have.
@@ -120,7 +120,7 @@ export function StatusBar({ activeTab, environment, onPickEncoding, onPickLangua
               {t('status.largeFile')}
             </span>
           )}
-          {(file.view !== 'message' || text) && (
+          {(file.view !== 'message' || file.payload.state !== 'unreadable') && (
             <button
               type="button"
               className="statusbar__item statusbar__button"
@@ -217,9 +217,13 @@ function VersionItem({ version }: { version: string | null }) {
 function statusEncoding({ file }: OpenTab) {
   const text = editorTextOf(file)
   if (text) return encodingLabel(text.encoding)
+  if (file.view === 'message' && file.payload.state === 'hex') return hexLabel(file.payload.shownLength, file.payload.size)
   if (isLog(file) || file.view === 'messages' || file.view === 'message' || file.view === 'editor') return ''
   if (file.view === 'large') return encodingLabel(file.encoding)
   if (file.view === 'binary') return t('encoding.binary')
-  // A large file's dump stops short of its end, and says so; a Large compressed file's length isn't known, so it may.
-  return file.contentLength === undefined || file.shownLength < file.contentLength ?t('encoding.hexPartial', { size: formatSize(file.shownLength) }) : t('encoding.hex')
+  return hexLabel(file.shownLength, file.contentLength)
 }
+
+/** A large file's dump stops short of its end, and says so; a Large compressed file's length isn't known, so it may. */
+const hexLabel = (shownLength: number, length: number | undefined) =>
+  length === undefined || shownLength < length ? t('encoding.hexPartial', { size: formatSize(shownLength) }) : t('encoding.hex')

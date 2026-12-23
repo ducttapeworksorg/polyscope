@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -9,6 +9,9 @@ let app: ElectronApplication
 let mqweb: TestMqweb
 
 const payment = (number: number) => ({ payload: `{"payment": ${number}}` })
+
+const bigOrder = '{"order":12345678901234567891,"lines":[1.10]}'
+const scan = Uint8Array.from([0x00, 0x01, 0x41, 0x42, 0xff])
 
 test.beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'polyscope-smoke-'))
@@ -24,6 +27,15 @@ test.beforeEach(async () => {
         messages: [
           { id: 'order-1', payload: '{"name": "Zoë"}', correlationId: 'corr-1', replyTo: 'REPLIES@QM1', priority: 7, persistent: true, usr: 'tenant;"eu-shop";string' },
           { id: 'order-2', payload: '<order id="2"/>' }
+        ]
+      },
+      {
+        name: 'ORDERS.SHAPES',
+        messages: [
+          { id: 'big:1', payload: bigOrder, correlationId: 'corr-9' },
+          { id: 'broken', payload: '<order><id></order>' },
+          // mqweb itself never sends a binary one: this is how one from another broker shows.
+          { id: 'scan', payload: scan, contentType: 'application/octet-stream' }
         ]
       },
       { name: 'PAYMENTS.EMPTY' },
@@ -279,4 +291,100 @@ test('double-clicking a row keeps its Message open, though it had already opened
   await message.waitFor()
   await window.mouse.click(box.x + 50, box.y + 10)
   await expect(message).not.toHaveClass(/is-preview/)
+})
+
+test('a JSON or XML payload can be pretty-printed, and shows exactly as it came until then', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'ORDERS.SHAPES')
+  const rows = window.getByRole('grid', { name: 'Messages on ORDERS.SHAPES' }).getByRole('row')
+  await rows.nth(1).dblclick()
+  const pretty = window.getByRole('button', { name: 'Pretty-print' })
+  const lines = window.getByTestId('editor').locator('.view-line')
+  await expect(pretty).toHaveAttribute('aria-pressed', 'false')
+  await expect(lines).toHaveText([bigOrder])
+
+  await pretty.click()
+  await expect(pretty).toHaveAttribute('aria-pressed', 'true')
+  await expect(lines).toHaveCount(6)
+  await expect(lines.nth(1)).toContainText('12345678901234567891,')
+  await expect(lines.nth(3)).toContainText('1.10')
+
+  // It stays so in another encoding, and once Peeked again.
+  await window.getByRole('button', { name: /^Encoding/ }).click()
+  await window.getByRole('option', { name: /ISO 8859-1|Latin/ }).click()
+  await expect(window.locator('.statusbar')).toContainText('Latin-1')
+  await expect(lines).toHaveCount(6)
+  await refreshButton(window).click()
+  await expect(refreshButton(window)).toBeEnabled()
+  await expect(lines).toHaveCount(6)
+
+  await pretty.click()
+  await expect(lines).toHaveText([bigOrder])
+
+  // One that isn't well-formed shows as it is, and says so.
+  await window.getByRole('tab', { name: 'ORDERS.SHAPES' }).click()
+  await rows.nth(2).click()
+  await expect(lines).toHaveText(['<order><id></order>'])
+  await pretty.click()
+  await expect(window.getByRole('status').filter({ hasText: 'isn’t well-formed' })).toBeVisible()
+  await expect(lines).toHaveText(['<order><id></order>'])
+})
+
+test('a binary payload shows as hex, or as text in an encoding picked for it', async () => {
+  const window = await app.firstWindow()
+  await openQueue(window, 'ORDERS.SHAPES')
+  await window.getByRole('grid', { name: 'Messages on ORDERS.SHAPES' }).getByRole('row').nth(3).click()
+
+  const editor = window.getByTestId('editor')
+  await expect(editor).toContainText('00 01 41 42 ff')
+  await expect(editor).toContainText('|..AB.|')
+  await expect(window.getByRole('button', { name: 'Pretty-print' })).toBeDisabled()
+  const encoding = window.getByRole('button', { name: /^Encoding/ })
+  await expect(encoding).toHaveText('Hex')
+  await expect(window.locator('.statusbar')).toContainText('5 B')
+
+  await encoding.click()
+  await window.getByRole('option', { name: /ISO 8859-1|Latin/ }).click()
+  await expect(editor).toContainText('ABÿ')
+  await encoding.click()
+  await window.getByRole('option', { name: /^Auto-detect/ }).click()
+  await expect(editor).toContainText('00 01 41 42 ff')
+})
+
+test('Save a copy of a Message saves its payload’s bytes as they came, and its properties beside it when asked', async () => {
+  const saves = await mkdtemp(join(dir, 'saves-'))
+  // The Save dialog is the OS's: it answers with a place in `saves`, by the name it suggested.
+  await app.evaluate(({ dialog }, saves) => {
+    dialog.showSaveDialog = (async (...args: unknown[]) => {
+      const { defaultPath = '' } = args.at(-1) as { defaultPath?: string }
+      return { canceled: false, filePath: `${saves}/${defaultPath.split(/[\\/]/).at(-1)}` }
+    }) as typeof dialog.showSaveDialog
+  }, saves)
+  const window = await app.firstWindow()
+  await openQueue(window, 'ORDERS.SHAPES')
+  const rows = window.getByRole('grid', { name: 'Messages on ORDERS.SHAPES' }).getByRole('row')
+  const saved = window.getByRole('region', { name: 'Saved copies' })
+  await rows.nth(1).dblclick()
+  await window.getByRole('button', { name: 'Pretty-print' }).click()
+  await expect(window.getByTestId('editor').locator('.view-line')).toHaveCount(6)
+
+  await window.getByRole('button', { name: 'Save a copy…' }).click()
+  await expect(saved).toContainText('Saved a copy of big:1')
+  expect(await readdir(saves)).toEqual(['big_1.json'])
+  expect(await readFile(join(saves, 'big_1.json'), 'utf8')).toBe(bigOrder)
+
+  await window.getByRole('tab', { name: 'ORDERS.SHAPES' }).click()
+  await rows.nth(3).click()
+  await expect(window.getByTestId('editor')).toContainText('00 01 41 42 ff')
+  await window.getByRole('button', { name: 'Save with properties…' }).click()
+  await expect(saved).toContainText('Saved a copy of scan')
+  expect((await readdir(saves)).sort()).toEqual(['big_1.json', 'scan.bin', 'scan.bin.properties.json'])
+  expect(new Uint8Array(await readFile(join(saves, 'scan.bin')))).toEqual(scan)
+  expect(JSON.parse(await readFile(join(saves, 'scan.bin.properties.json'), 'utf8'))).toMatchObject({ id: 'scan', format: 'MQSTR', expiresAt: 'never' })
+
+  // There's nothing to save of a payload that can't be read.
+  await openQueue(window, 'ORDERS.DEAD')
+  await window.getByRole('grid', { name: 'Messages on ORDERS.DEAD' }).getByRole('row').nth(1).click()
+  await expect(window.getByRole('button', { name: 'Save a copy…' })).toBeDisabled()
+  await expect(window.getByRole('button', { name: 'Save with properties…' })).toBeDisabled()
 })

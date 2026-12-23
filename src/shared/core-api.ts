@@ -1070,6 +1070,25 @@ export interface PayloadText {
   bytes: string
   /** What the broker says it is, e.g. `application/json`; left out when it doesn't. */
   contentType?: string
+  /** Set when `content` is pretty-printed, as decodePayload was asked: not how its bytes have it. */
+  pretty?: true
+}
+
+/** A Message's binary payload, as a hex dump like a HexFile's. */
+export interface PayloadHex extends Pick<PayloadText, 'size' | 'bytes' | 'contentType'> {
+  state: 'hex'
+  /** The dump of the first `shownLength` bytes; a large payload's is cut short. */
+  content: string
+  shownLength: number
+}
+
+/** A Message's payload as it's shown: as text, or as hex when it isn't text. */
+export type ShownPayload = PayloadText | PayloadHex
+
+/** What "Save a copy…" of a Message saves: its payload's bytes, in base64, and its properties if they're to go beside it. */
+export interface MessageCopy {
+  bytes: string
+  properties?: MessageProperties
 }
 
 /** One Message on a Queue, as it was when it was Peeked. */
@@ -1084,7 +1103,7 @@ export interface OpenedMessage {
   /** Milliseconds since the epoch at which it was Peeked. */
   peekedAt: number
   properties: MessageProperties
-  payload: PayloadText | UnreadablePayload
+  payload: ShownPayload | UnreadablePayload
   /** Set when others on its Queue have the same ID: this is the first of them, the only one that can be read. */
   idShared?: true
 }
@@ -1722,8 +1741,12 @@ export interface CoreApi {
    * taken (ADR 0011). Fails with MESSAGE_GONE once it's no longer on the Queue, and otherwise as peekQueue does.
    */
   openMessage(sourceId: string, path: SourcePath, messageId: string, options?: Pick<OpenOptions, 'encoding'>): Promise<OpenedMessage>
-  /** An opened Message's payload decoded as `encoding`, or as detected when left out, without asking its broker again. */
-  decodePayload(payload: Pick<PayloadText, 'bytes' | 'contentType'>, encoding?: TextEncoding): Promise<PayloadText>
+  /**
+   * An opened Message's payload decoded as `encoding`, or as detected (hex, if it's binary) when left out, without asking its broker again.
+   * With `pretty`, JSON or XML has its whitespace, and nothing else, rearranged to read easily; what isn't well-formed
+   * JSON or XML comes back as it is, without its `pretty` set.
+   */
+  decodePayload(payload: Pick<PayloadText, 'bytes' | 'contentType'>, encoding?: TextEncoding, options?: { pretty?: boolean }): Promise<ShownPayload>
   /** Remembers the "First N Messages" for a Source's Message lists; null forgets it, going back to the Settings default. */
   rememberFirstNMessages(sourceId: string, firstNMessages: number | null): Promise<void>
   /** The profiles in the local AWS config and credentials files, by name, `default` first; none if there are no such files. */

@@ -2,27 +2,42 @@ import { useState, type ReactNode } from 'react'
 import type { MessageProperties, OpenedMessage } from '@shared/core-api'
 import { t } from '../i18n'
 import { formatCount, formatDateTime } from '../i18n/format'
-import { editorTextOf, type OpenTab } from '../workspace'
+import { editorTextOf, offersPretty, type OpenTab } from '../workspace'
+import { SaveCopyButton } from './FileToolbar'
 import { Toggle } from './LogToolbar'
 
 interface ToolbarProps {
   tab: OpenTab
   message: OpenedMessage
   onToggleWrap(): void
+  onTogglePretty(): void
+  /** Saves a copy of its payload, and of its properties beside it if asked, asking where; without it, the toolbar offers neither. */
+  onSaveCopy?(withProperties: boolean): void
   /** Peeks the Message again. */
   onRefresh(): Promise<void>
 }
 
-/** The controls at the top of a Message's tab: when it was Peeked, as it's a snapshot, wrapping, and Peeking it again. */
-export function OpenedMessageToolbar({ tab, message, onToggleWrap, onRefresh }: ToolbarProps) {
+/** The controls at the top of a Message's tab: when it was Peeked, as it's a snapshot, saving a copy, pretty-printing, wrapping, and Peeking it again. */
+export function OpenedMessageToolbar({ tab, message, onToggleWrap, onTogglePretty, onSaveCopy, onRefresh }: ToolbarProps) {
   const [busy, setBusy] = useState(false)
   const text = editorTextOf(message) !== undefined
+  const pretty = offersPretty(message)
+  const unreadable = message.payload.state === 'unreadable'
   return (
     <div className="log-toolbar">
       <span className="log-toolbar__label" title={t('message.peekedAt.tooltip')}>
         {t('message.peekedAt', { time: formatDateTime(message.peekedAt) })}
       </span>
       <div className="log-toolbar__toggles">
+        {onSaveCopy && (
+          <>
+            <SaveCopyButton tooltip={t('saveCopy.message.tooltip')} disabled={unreadable} onSaveCopy={() => onSaveCopy(false)} />
+            <SaveCopyButton label={t('saveCopy.withProperties')} tooltip={t('saveCopy.withProperties.tooltip')} disabled={unreadable} onSaveCopy={() => onSaveCopy(true)} />
+          </>
+        )}
+        <Toggle pressed={pretty && (tab.openAs?.pretty ?? false)} disabled={!pretty} tooltip={t('message.pretty.tooltip')} onToggle={onTogglePretty}>
+          {t('message.pretty')}
+        </Toggle>
         <Toggle pressed={text && (tab.wrap ?? false)} disabled={!text} tooltip={t('logView.wrap.tooltip')} onToggle={onToggleWrap}>
           {t('logView.wrap')}
         </Toggle>
