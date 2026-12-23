@@ -1,13 +1,12 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, clipboard, dialog, ipcMain, type BrowserWindow, type FileFilter, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
-import type { CoreApi, CoreEvents, CoreResult, MessageCopy, SaveCopyStarted } from '@shared/core-api'
-import { isRecord } from '@shared/settings'
+import type { CoreApi, CoreEvents, CoreResult, SaveCopyStarted } from '@shared/core-api'
 import type { UpdateStatus } from '@shared/updates'
 import type { AppLog } from './app-log'
 import { callCore, resultOf } from './core-call'
 import type { CoreSaves } from './core/core'
-import { suggestedName } from './core/save-copy'
+import { isMessageCopy, suggestedName } from './core/save-copy'
 import { formatDiagnostics, osDescription } from './diagnostics'
 import type { Updater } from './updates'
 
@@ -63,9 +62,6 @@ export function registerSaveCopyIpc(core: CoreSaves, log: AppLog, getWindow: () 
     return resultOf(log, 'saveMessageCopy', () => core.saveMessageCopy(copy, target))
   })
 }
-
-const isMessageCopy = (value: unknown): value is MessageCopy =>
-  isRecord(value) && typeof value['bytes'] === 'string' && (value['properties'] === undefined || isRecord(value['properties']))
 
 const isFileFilter = (value: unknown): value is FileFilter =>
   typeof value === 'object' &&

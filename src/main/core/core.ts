@@ -60,7 +60,7 @@ import type {
   FileLogOptions,
   TreeNode
 } from '@shared/core-api'
-import { defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, messagePathOf, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
+import { canPrettyPrint, defaultAwsAuth, defaultDockerContext, filesWorkloadKinds, followableSourceTypes, isMessageSource, isMessageSourceType, messageDetailsLimit, messagePathOf, queueNameOf, queuesPath, streamHas, workloadKinds } from '@shared/core-api'
 import { searchRegExp } from '@shared/search'
 import { defaultSettings, isPositiveWholeNumber, isRecord, pickSettings, settingProblems, type Settings } from '@shared/settings'
 import { stripAnsi } from './ansi'
@@ -81,6 +81,7 @@ import {
   compressionOf,
   decode,
   detectEncoding,
+  detectPayloadEncoding,
   detectLargeFileEncoding,
   encode,
   hexDump,
@@ -111,7 +112,7 @@ import { prettyPrint } from './pretty-print'
 import { createRegistryStore, emptyRegistry, type SavedSource } from './registry-store'
 import { createS3FileSource, type S3Target } from './s3-file-source'
 import { createSolaceMessageSource } from './solace-message-source'
-import { saveCopy as startSaveCopy, saveHeldCopy, type SavingCopy } from './save-copy'
+import { isMessageCopy, saveCopy as startSaveCopy, saveHeldCopy, type SavingCopy } from './save-copy'
 import { createSecretStore, type SecretStore } from './secret-store'
 import { createSettingsStore } from './settings-store'
 import { findSshAgent } from './ssh-agent'
@@ -222,7 +223,7 @@ const isAwsSource = <S extends { type: SourceTypeId }>(settings: S): settings is
 /** A Message's payload decoded as `asked`, or else as detected; as hex if it looks binary and its broker doesn't say it's text. */
 function payloadShown(bytes: Uint8Array, contentType: string | undefined, asked: TextEncoding | undefined): ShownPayload {
   const kept = { size: bytes.length, bytes: Buffer.from(bytes).toString('base64'), ...(contentType !== undefined && { contentType }) }
-  const encoding = asked ?? detectEncoding(bytes) ?? (isTextType(contentType) ? 'utf-8' : null)
+  const encoding = asked ?? (isTextType(contentType) ? (detectEncoding(bytes) ?? 'utf-8') : detectPayloadEncoding(bytes))
   if (!encoding) {
     const shown = bytes.subarray(0, hexDumpLimit)
     return { state: 'hex', ...kept, content: hexDump(shown), shownLength: shown.length }
@@ -1883,8 +1884,10 @@ export function createCore(options: CoreOptions = {}): Core {
       return startSave(null, target, (onStatus) => saveHeldCopy({ bytes, target, onStatus }))
     },
 
-    async saveMessageCopy({ bytes, properties }, target) {
+    async saveMessageCopy(copy, target) {
       checkTarget(target)
+      if (!isMessageCopy(copy)) throw new CoreError('UNKNOWN', 'Not a Message to save')
+      const { bytes, properties } = copy
       const sidecar = properties && { target: `${target}.properties.json`, bytes: new TextEncoder().encode(propertiesJson(properties)) }
       return startSave(null, target, (onStatus) => saveHeldCopy({ bytes: Buffer.from(bytes, 'base64'), target, onStatus, ...(sidecar && { sidecar }) }))
     },
@@ -2048,8 +2051,9 @@ export function createCore(options: CoreOptions = {}): Core {
 
     async decodePayload({ bytes, contentType }, encoding, { pretty = false } = {}) {
       const payload = payloadShown(Buffer.from(bytes, 'base64'), contentType, encoding === undefined ? undefined : checkEncoding(encoding))
-      const reformatted = pretty && payload.state === 'read' ? prettyPrint(payload.content, payload.language) : undefined
-      return reformatted === undefined ? payload : { ...payload, content: reformatted, pretty: true }
+      if (!pretty || payload.state !== 'read' || !canPrettyPrint(payload.language)) return payload
+      const reformatted = prettyPrint(payload.content, payload.language)
+      return reformatted === undefined ? { ...payload, notWellFormed: true } : { ...payload, content: reformatted, pretty: true }
     },
 
     async rememberFirstNMessages(sourceId, firstNMessages) {

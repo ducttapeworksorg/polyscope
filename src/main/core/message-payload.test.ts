@@ -35,6 +35,18 @@ describe('a binary payload', () => {
     })
   })
 
+  it.each([
+    ['UTF-8 but for its control characters', [0x08, 0x01, 0x12, 0x03]],
+    ['Latin-1 but for them', [0x08, 0x96, 0x01, 0xff, 0x12, 0x03]]
+  ])('shows as hex without a NUL byte too: one that could be %s', async (_, bytes) => {
+    expect((await opened(Uint8Array.from(bytes))).payload).toMatchObject({ state: 'hex' })
+  })
+
+  it('isn’t what text with tabs, line breaks or colour codes in it is', async () => {
+    const text = 'a\tb\r\n\u001b[31mred\u001b[0m\n'
+    expect((await opened(text)).payload).toMatchObject({ state: 'read', content: text })
+  })
+
   it('shows as text in an encoding picked for it, and as hex again without one', async () => {
     const { core, payload } = await opened(bytes, 'application/octet-stream')
     const latin1 = await core.decodePayload(payload, 'latin1')
@@ -61,7 +73,7 @@ describe('pretty-printing a payload', () => {
     const { core, payload } = await opened(text, contentType)
     const pretty = await core.decodePayload(payload, undefined, { pretty: true })
     if (pretty.state !== 'read' || !pretty.pretty) {
-      expect(pretty).toEqual(payload)
+      expect(pretty).toEqual(payload.state === 'read' && payload.language !== 'plaintext' ? { ...payload, notWellFormed: true } : payload)
       return undefined
     }
     expect(pretty).toEqual({ ...payload, content: pretty.content, pretty: true })
@@ -117,6 +129,11 @@ describe('pretty-printing a payload', () => {
         '</o>'
       ].join('\n')
     )
+  })
+
+  it('reads a DOCTYPE to its end, whatever its comments and instructions quote', async () => {
+    const doctype = "<!DOCTYPE a [<!-- isn't > --><?p don't > ?>]>"
+    expect(await prettyOf(`${doctype}<a><b/></a>`)).toBe(`${doctype}\n<a>\n  <b/>\n</a>`)
   })
 
   it('leaves the spaces of XML that asks for them to be kept', async () => {

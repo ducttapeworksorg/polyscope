@@ -364,10 +364,15 @@ export function useTabs({ onSourcesChanged }: Options) {
       const file = await core.openMessage(tab.source.id, queuePath, name)
       if (!isLatest()) return
       if (!isSameMessage(shown, file)) return setWorkspace((ws) => markMessageGone(ws, key))
-      // The way picked by now, which may have been while it was read.
-      const openAs = findTab(latestWorkspace.current, key)?.openAs ?? {}
-      const { encoding, pretty = false } = openAs
-      const payload = (encoding || pretty) && file.payload.state !== 'unreadable' ? await core.decodePayload(file.payload, encoding, { pretty }) : file.payload
+      // The way picked by now, which may have been while it was read, or while it was being shown that way.
+      const picked = () => findTab(latestWorkspace.current, key)?.openAs
+      let openAs: ShownAs | undefined
+      let { payload } = file
+      do {
+        openAs = picked()
+        const { encoding, pretty = false } = openAs ?? {}
+        payload = (encoding || pretty) && file.payload.state !== 'unreadable' ? await core.decodePayload(file.payload, encoding, { pretty }) : file.payload
+      } while (isLatest() && picked() !== openAs)
       if (isLatest()) setWorkspace((ws) => reopenTab(ws, key, { ...file, payload }, openAs))
     } catch (error) {
       if (!isLatest()) return

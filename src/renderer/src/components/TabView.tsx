@@ -5,7 +5,7 @@ import { describeFailure } from '../core-client'
 import { t } from '../i18n'
 import type { LevelCounts } from '../log-entries'
 import { logLevels } from '../log-level'
-import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, prettyFailed, tabName, type OpenTab } from '../workspace'
+import { hiddenLevelsOf, isLog, noEventsNote, offersLevelFilter, tabName, type OpenTab } from '../workspace'
 import { FileToolbar } from './FileToolbar'
 import { LogToolbar } from './LogToolbar'
 import { MessageList } from './MessageList'
@@ -84,7 +84,7 @@ export function TabView({ model, tabs, activeTab, paneActive = true, settings, c
           <span className="workbench__banner-text">{t('message.idShared')}</span>
         </div>
       )}
-      {activeTab && prettyFailed(activeTab) && (
+      {activeTab?.file.view === 'message' && activeTab.file.payload.state === 'read' && activeTab.file.payload.notWellFormed && (
         <div className="workbench__banner" role="status">
           <span className="workbench__banner-text">{t('message.notWellFormed')}</span>
         </div>

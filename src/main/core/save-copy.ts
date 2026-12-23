@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { open, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
+import { copyFile, open, rename, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import type { SaveCopyStatus, SourcePath } from '@shared/core-api'
+import type { MessageCopy, SaveCopyStatus, SourcePath } from '@shared/core-api'
+import { isRecord } from '@shared/settings'
 import { CoreError } from './core-error'
 import type { FileSource } from './file-source'
 import { chunksOf, largeFileReading } from './large-file'
@@ -46,6 +47,32 @@ const writing = async <T>(step: () => Promise<T>) => {
 
 /** Where a file to be put at `target` is written until it's whole. */
 const partOf = (target: string) => join(dirname(target), `.${basename(target)}.${randomUUID()}.part`)
+
+/** Puts `part` in place at `target`, keeping what it replaces, if anything, until told to put it back or forget it. */
+async function replaceWith(part: string, target: string) {
+  const kept = partOf(target)
+  const replaced = await copyFile(target, kept).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    }
+  )
+  try {
+    await rename(part, target)
+  } catch (error) {
+    await rm(kept, { force: true }).catch(() => undefined)
+    throw error
+  }
+  return {
+    putBack: () => (replaced ? rename(kept, target) : rm(target, { force: true })),
+    forget: () => rm(kept, { force: true })
+  }
+}
+
+/** Whether a value from a webview is a Message to save. */
+export const isMessageCopy = (value: unknown): value is MessageCopy =>
+  isRecord(value) && typeof value['bytes'] === 'string' && (value['properties'] === undefined || isRecord(value['properties']))
 
 /**
  * Saves a copy of a file's bytes as stored (a compressed file stays compressed), a range at a time so only one
@@ -100,13 +127,14 @@ export function saveCopy({ fileSource, path, target, sidecar, onStatus }: SaveCo
       // From here it's saved: putting it in place isn't raced, so it's never there but told cancelled.
       if (stopped) throw stopped
       stopped = { status: { state: 'cancelled' } }
-      if (sidecar) await writing(() => rename(sidecarPart!, sidecar.target))
+      const undo = sidecar && (await writing(() => replaceWith(sidecarPart!, sidecar.target)))
       try {
         await writing(() => rename(part, target))
       } catch (error) {
-        if (sidecar) await rm(sidecar.target, { force: true }).catch(() => undefined)
+        await undo?.putBack().catch(() => undefined)
         throw error
       }
+      await undo?.forget().catch(() => undefined)
       onStatus({ state: 'saved', savedBytes })
     } catch (error) {
       await file?.close().catch(() => undefined)

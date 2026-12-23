@@ -1,8 +1,6 @@
 // Pretty-printing JSON and XML by moving only the whitespace between their tokens: nothing is parsed into values and
 // written back, which would round a number over 2^53, or drop a repeated name.
 
-import type { LanguageId } from '@shared/core-api'
-
 /** The deepest lines are indented, so text nested thousands deep doesn't become mostly spaces. */
 const deepestIndent = 100
 
@@ -77,10 +75,10 @@ function markupEnd(xml: string, start: number): number {
     if (char === '"' || char === "'") {
       at = xml.indexOf(char, at + 1)
       if (at === -1) return -1
-    } else if (brackets && xml.startsWith('<!--', at)) {
-      at = xml.indexOf('-->', at + 4)
-      if (at === -1) return -1
-      at += 2
+    } else if (brackets && (xml.startsWith('<!--', at) || xml.startsWith('<?', at))) {
+      const skipped = xmlTokenAt(xml, at)
+      if (!skipped) return -1
+      at = skipped.end - 1
     } else if (char === '[') brackets++
     else if (char === ']') brackets--
     else if (char === '>' && brackets <= 0) return at + 1
@@ -156,9 +154,5 @@ function prettyXml(xml: string): string | undefined {
   return lines.join('\n')
 }
 
-/** A text in `language` with a line for each of its parts, indented; undefined if it isn't JSON or XML, or isn't well-formed. */
-export function prettyPrint(text: string, language: LanguageId): string | undefined {
-  if (language === 'json') return prettyJson(text)
-  if (language === 'xml') return prettyXml(text)
-  return undefined
-}
+/** JSON or XML with a line for each of its parts, indented; undefined if it isn't well-formed. */
+export const prettyPrint = (text: string, language: 'json' | 'xml') => (language === 'json' ? prettyJson(text) : prettyXml(text))
