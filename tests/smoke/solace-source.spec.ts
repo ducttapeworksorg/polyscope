@@ -82,5 +82,5 @@ test('testing a Solace Source says when its user may not read the Message VPN', 
   const dialog = await fillInSolaceSource(window)
 
   await dialog.getByRole('button', { name: 'Test connection' }).click()
-  await expect(dialog.getByRole('status')).toContainText('at least read-only access to the Message VPN')
+  await expect(dialog.getByRole('status')).toContainText('at least read-only access to the Message VPN. Check its name too')
 })

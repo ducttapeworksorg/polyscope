@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type ReactNode
 } from 'react'
+import { isMessageSource } from '@shared/core-api'
 import type {
   ConnectionState,
   ContainerRole,
@@ -841,7 +842,7 @@ export function SourceTree(props: Props) {
       </span>
     ) : null
   // Always there while verification is off, connected or not, so it's never forgotten.
-  const tlsOff = (source.type === 's3' || source.type === 'ibmMq' || source.type === 'solace') && !source.verifyTls
+  const tlsOff = (source.type === 's3' || isMessageSource(source)) && !source.verifyTls
   const badges = (
     <>
       {tlsOff && (
