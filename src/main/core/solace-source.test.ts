@@ -575,6 +575,19 @@ describe('Peeking a Solace Queue', () => {
     expect((await core.peekQueue(id, ordersIn, { firstNMessages: 3, cursor: cursor! })).messages.map((message) => message.id)).toEqual(['m-4', 'm-5', 'm-6'])
   })
 
+  it('shows a user property too big for the client to give, exactly up to 2^53, and past it as approximate', async () => {
+    const userProperties = { tenant: 'eu', micros: { int64: '1796000000000000' }, below: { int64: '-1796000000000000' }, nanos: { int64: '1234567890123456789' } }
+    const { core, connected } = await withClient({ queues: [{ name: 'orders.in', messages: [...numbered(1), { id: 'big', payload: 'x', userProperties }, ...numbered(1, 3)] }] })
+    const id = await connected(named())
+    expect((await core.peekQueue(id, ordersIn)).messages.map((message) => message.id)).toEqual(['m-1', 'big', 'm-3'])
+    expect((await core.openMessage(id, ordersIn, 'big')).properties.userProperties).toEqual([
+      { name: 'tenant', value: 'eu', type: 'string' },
+      { name: 'micros', value: '1796000000000000', type: 'int64' },
+      { name: 'below', value: '-1796000000000000', type: 'int64' },
+      { name: 'nanos', value: '≈ 1.23456789012346e+18', type: 'int64' }
+    ])
+  })
+
   it('waits for Messages that are slow to come, rather than take the Queue to end before them', async () => {
     const { core, connected } = await withClient({ queues: [{ name: 'orders.in', messages: numbered(3) }], slowness: 700 })
     const id = await connected(named())
