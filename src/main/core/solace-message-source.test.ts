@@ -166,6 +166,8 @@ describe.skipIf(!testSempTarget)('Solace against the test broker', { timeout: 30
     ])
     const [binary, json] = await Promise.all(messages.map(({ id }) => source.readMessage(path, id)))
     expect(binary!.payload).toMatchObject({ state: 'read', bytes: Buffer.from([0, 1, 2, 255]) })
+    // Which the client throws for, rather than give.
+    expect(binary!.properties.userProperties).toContainEqual({ name: 'orderNo', value: '≈ 1.23456789012346e+18', type: 'int64' })
     expect(json!.payload).toMatchObject({ state: 'read', contentType: 'application/json' })
     expect(json!.properties).toMatchObject({ redeliveryCount: 0, userProperties: [{ name: 'tenant', value: 'eu', type: 'string' }] })
   })

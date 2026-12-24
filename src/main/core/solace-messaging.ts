@@ -134,6 +134,22 @@ function written(value: unknown): string {
   return String(value)
 }
 
+/**
+ * A user property's value. The client won't give an integer of more than 48 bits, throwing instead, but the field still
+ * says it, as the nearest number JavaScript has: the integer itself up to 2^53, and past that only its first digits, so
+ * it's marked as approximate.
+ */
+function valueOf(field: SolaceField): string {
+  try {
+    return written(field.getValue())
+  } catch {
+    const nearest = Number(/ value:(-?\d[\d.e+]*)\]$/.exec(String(field))?.[1])
+    // Not one of those: whatever it is, it's no reason not to show the Message.
+    if (Number.isNaN(nearest)) return '?'
+    return Number.isSafeInteger(nearest) ? String(nearest) : `≈ ${nearest.toPrecision(15)}`
+  }
+}
+
 /** What a Message's payload is: a text Message's text, not the encoding it's sent in, or else its bytes as they were sent. */
 function payloadOf(client: Solclient, message: SolaceMessage): Pick<SolaceRead, 'bytes' | 'contentType'> {
   const contentType = message.getHttpContentType() || undefined
@@ -164,7 +180,7 @@ function userPropertiesOf(client: Solclient, message: SolaceMessage): UserProper
   return map.getKeys().map((name) => {
     const field: SolaceField = map.getField(name)
     const type = nameIn(client.SDTFieldType, field.getType())
-    return { name, value: written(field.getValue()), ...(type !== undefined && { type: type.toLowerCase().replace(/type$/, '') }) }
+    return { name, value: valueOf(field), ...(type !== undefined && { type: type.toLowerCase().replace(/type$/, '') }) }
   })
 }
 

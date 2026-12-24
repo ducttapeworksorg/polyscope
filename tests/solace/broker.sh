@@ -97,18 +97,19 @@ docker exec "$name" /usr/sw/loads/currentload/bin/cli -A -s polyscope.cli > /dev
 wait_for 10 curl -sf -m 5 -u "viewer:$password" "$url/SEMP/v2/monitor/msgVpns/default/queues?count=1"
 
 # Puts a Message on a Queue over the broker's REST messaging, inside the container: $1 the Queue, $2 the payload, as printf
-# takes it, $3 its content type, text unless given. It says when it was sent, as a publisher may.
+# takes it, $3 its content type, text unless given, $4 one more header, if any. It says when it was sent, as a publisher may.
 put() {
   # shellcheck disable=SC2059 # The payload is a format, for its bytes.
   printf "$2" | docker exec -i "$name" curl -sSf -m 10 -u "app:$password" -H "content-type: ${3:-text/plain}" \
     -H 'Solace-Delivery-Mode: Persistent' -H "Solace-Timestamp: $(date +%s)000" -H 'Solace-Correlation-ID: c-1' \
-    -H 'Solace-User-Property-tenant: eu' --data-binary @- "http://127.0.0.1:9000/QUEUE/$1"
+    -H 'Solace-User-Property-tenant: eu' ${4:+-H "$4"} --data-binary @- "http://127.0.0.1:9000/QUEUE/$1"
 }
 # It takes Messages a little after SEMP answers, refusing them until then.
 wait_for 60 put orders.in one
 put orders.in two
 put orders.in three
-put orders.mixed '\000\001\002\377' application/octet-stream
+# With a user property the client won't give the value of, being of more than 48 bits.
+put orders.mixed '\000\001\002\377' application/octet-stream 'Solace-User-Property-orderNo: 1234567890123456789;type=int64'
 put orders.returned back
 put orders.mixed '{"order":7}' application/json
 

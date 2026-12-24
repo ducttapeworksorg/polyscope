@@ -500,6 +500,7 @@ What Solace makes different:
 - **The time** is when its publisher says it was sent. Solace's client isn't told when the broker got it, so Messages from publishers that don't say show none.
 - **Redelivered** is a number only on a queue set to count deliveries. On others, a Message that has come back shows none.
 - **A Queue is always read from its start**, as Solace has no way to Peek from a place in it. Loading more, or opening a Message, far down a long Queue takes as long as reading it to there.
+- **User properties holding very large integers**, over 2^53, are shown rounded, marked **≈**, as Solace's client doesn't give them whole.
 - **Partitioned queues** can't be Peeked.
 - **Map and stream Messages** show the bytes they're sent as, in hex.
 

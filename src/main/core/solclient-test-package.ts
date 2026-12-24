@@ -23,7 +23,8 @@ export interface TestSolaceMessage {
   redelivered?: boolean
   /** Told only by a queue that counts them. */
   deliveries?: number
-  userProperties?: Record<string, string>
+  /** Text, or an integer of more than 48 bits, which the client won't give. */
+  userProperties?: Record<string, string | { int64: string }>
 }
 
 export interface TestSolaceQueue {
@@ -72,6 +73,12 @@ const matches = (subscription, topic) => {
   return levels.every((level, i) => (level.endsWith('*') ? published[i].startsWith(level.slice(0, -1)) : level === published[i]))
 }
 
+const fieldOf = (value) => value.int64 === undefined ? { getType: () => 10, getValue: () => value } : {
+  getType: () => 8,
+  getValue() { throw new Error('Value is not supported') },
+  toString: () => '[SDTField type:8 value:' + Number(value.int64) + ']'
+}
+
 function messageOf(m) {
   const text = m.text !== undefined
   return {
@@ -95,7 +102,7 @@ function messageOf(m) {
       return m.deliveries
     },
     isRedelivered: () => m.redelivered === true,
-    getUserPropertyMap: () => m.userProperties ? { getKeys: () => Object.keys(m.userProperties), getField: (key) => ({ getType: () => 10, getValue: () => m.userProperties[key] }) } : null
+    getUserPropertyMap: () => m.userProperties ? { getKeys: () => Object.keys(m.userProperties), getField: (key) => fieldOf(m.userProperties[key]) } : null
   }
 }
 
@@ -184,7 +191,7 @@ module.exports = {
   QueueType: { QUEUE: 'QUEUE' },
   MessageType: { BINARY: 0, MAP: 1, STREAM: 2, TEXT: 3 },
   MessageDeliveryModeType: { DIRECT: 0, PERSISTENT: 1 },
-  SDTFieldType: { STRING: 10 },
+  SDTFieldType: { INT64: 8, STRING: 10 },
   ErrorSubcode
 }
 `
