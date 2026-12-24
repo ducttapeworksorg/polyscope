@@ -81,9 +81,21 @@ describe('adding a Solace Source', () => {
   it.each([
     ['https://gateway.corp/solace/SEMP/v2/monitor/', 'https://gateway.corp/solace'],
     ['https://solace.internal:1943/#/msg-vpns/b3JkZXJz/queues', 'https://solace.internal:1943'],
-    ['https://user:secret@solace.internal:1943/', 'https://solace.internal:1943']
+    ['https://solace.internal:1943/@home?as=a@b', 'https://solace.internal:1943/@home']
   ])('takes an address copied from elsewhere: %s', async (host, kept) => {
     expect(await createCore().addSource(settings({ host }))).toMatchObject({ host: kept })
+  })
+
+  it.each([
+    ['SEMP’s', 'https://viewer:hunter2@solace.internal:1943/', {}],
+    ['SEMP’s, without a scheme', 'viewer:hunter2@solace.internal', {}],
+    ['SEMP’s that isn’t one besides', 'https://viewer:hunter2@solace:port', {}],
+    ['messaging’s', undefined, { messaging: { host: 'tcps://reader:hunter2@solace.internal', user: 'reader', password: 'x' } }]
+  ])('refuses an address holding a user or password, without repeating it: %s', async (_, host, changes) => {
+    const core = createCore()
+    const refused = { code: 'ADDRESS_HOLDS_LOGIN', message: expect.not.stringContaining('hunter2') }
+    await expect(core.addSource(settings({ ...(host !== undefined && { host }), ...changes }))).rejects.toMatchObject(refused)
+    expect(await core.listSources()).toEqual([])
   })
 
   it('needs an address, a Message VPN, and a user and password', async () => {
@@ -535,6 +547,55 @@ describe('a Solace Source’s Topic Subscriptions', () => {
     expect(solclient.taken()).toEqual([])
   })
 
+  it('can be edited while one is Followed, which goes on, over the same connection', async () => {
+    await sempWith()
+    const { core, solclient, connected } = await withClient()
+    const input = settings({ messaging, topics: ['orders/>'] })
+    const id = await connected(input)
+    const updates: FollowEvent[] = []
+    core.onFollowEvent((event) => updates.push(event))
+    await core.followTopic(id, topicPathOf('orders/>'))
+
+    await core.editSource(id, { ...input, password: '', messaging: { ...messaging, password: '' }, topics: ['payments/>'] })
+    expect(await core.connectionState(id)).toEqual({ state: 'connected' })
+    expect(namesOf(await core.expand(id, topicsPath))).toEqual(['payments/>'])
+    solclient.publish('orders/new', { payload: 'one' })
+    await expect.poll(() => updates).toMatchObject([{ kind: 'messages', messages: [{ topic: 'orders/new' }] }])
+    expect(solclient.heldForClients()).toEqual(['orders/>'])
+
+    // Anything else edited along with them still takes connecting again.
+    await core.editSource(id, { ...input, messageVpn: 'other', password: '', messaging: { ...messaging, password: '' } })
+    expect(await core.connectionState(id)).toEqual({ state: 'disconnected' })
+    await expect.poll(() => solclient.heldForClients()).toEqual([])
+  })
+
+  it('are listed as saved last, though edited while the Source was connecting', async () => {
+    await sempWith()
+    const core = createCore()
+    const input = settings({ messaging, topics: ['orders/>'] })
+    const { id } = await core.addSource(input)
+    const connecting = core.connect(id)
+    await core.editSource(id, { ...input, password: '', messaging: { ...messaging, password: '' }, topics: ['payments/>'] })
+    await connecting
+    expect(namesOf(await core.expand(id, topicsPath))).toEqual(['payments/>'])
+  })
+
+  it.each([
+    ['an empty level', 'a//b', 'INVALID_TOPIC_SUBSCRIPTION'],
+    ['more bytes than a broker takes', 'é'.repeat(126), 'INVALID_TOPIC_SUBSCRIPTION'],
+    ['sharing among applications', '#share/app/orders/>', 'TOPIC_SUBSCRIPTION_SHARED'],
+    ['sharing, not exported', '#noexport/#share/app/orders/>', 'TOPIC_SUBSCRIPTION_SHARED']
+  ])('aren’t saved with %s', async (_, topic, code) => {
+    const core = createCore()
+    await expect(core.addSource(settings({ topics: ['orders/>', topic] }))).rejects.toMatchObject({ code, message: topic })
+    expect(await core.listSources()).toEqual([])
+  })
+
+  it('may be anything the broker takes, wildcards or not', async () => {
+    const topics = ['>', '*', 'é'.repeat(125), 'orders*/eu', 'a*b', '!orders/eu', '#noexport/orders']
+    expect(await createCore().addSource(settings({ topics }))).toMatchObject({ topics })
+  })
+
   it('have no group while there are none, and none can be Followed', async () => {
     await sempWith()
     const core = createCore()
@@ -573,6 +634,31 @@ describe('Peeking a Solace Queue', () => {
     // The third is taken, and one of a higher priority put.
     await solclient.hold({ queues: [{ name: 'orders.in', messages: [{ id: 'urgent', payload: 'now' }, ...numbered(2), ...numbered(3, 4)] }] })
     expect((await core.peekQueue(id, ordersIn, { firstNMessages: 3, cursor: cursor! })).messages.map((message) => message.id)).toEqual(['m-4', 'm-5', 'm-6'])
+  })
+
+  it('tells how many are waiting, and ends with the last of them without waiting for more, when SEMP says', async () => {
+    await sempWith({ queues: [{ name: 'orders.in', depth: 3 }, { name: 'orders.empty' }] })
+    const { core, solclient, connected } = await withClient()
+    const id = await connected(settings({ messaging }))
+    // Kept from answering whether there are more, which Peeking then never needs asked.
+    await solclient.hold({ queues: [{ name: 'orders.in', messages: numbered(3) }, { name: 'orders.empty' }], timeouts: 1_000 })
+
+    const first = await core.peekQueue(id, ordersIn, { firstNMessages: 2 })
+    expect(first).toMatchObject({ messages: [{ id: 'm-1' }, { id: 'm-2' }], depth: 3 })
+    expect((await core.peekQueue(id, ordersIn, { firstNMessages: 2, cursor: first.cursor! })).messages).toMatchObject([{ id: 'm-3' }])
+    expect(await core.peekQueue(id, queuePathOf('orders.empty'))).toMatchObject({ messages: [], depth: 0 })
+  })
+
+  it('shows what’s there, though SEMP counts more or can’t say', async () => {
+    const server = await sempWith({ queues: [{ name: 'orders.in', depth: 5 }] })
+    const { core, connected } = await withClient()
+    const id = await connected(settings({ messaging }))
+    expect(await core.peekQueue(id, ordersIn)).toMatchObject({ messages: [{}, {}, {}], depth: 5 })
+
+    server.failing = sempUnauthorized
+    const peeked = await core.peekQueue(id, ordersIn)
+    expect(peeked.messages).toHaveLength(3)
+    expect(peeked).not.toHaveProperty('depth')
   })
 
   it('shows a user property too big for the client to give, exactly up to 2^53, and past it as approximate', async () => {

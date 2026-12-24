@@ -176,11 +176,13 @@ describe('saving a copy of a Message', () => {
 
   it('leaves neither behind when its properties can’t be saved', async () => {
     await mkdir(join(saves, 'order-1.txt.properties.json', 'in-the-way'), { recursive: true })
+    await writeFile(join(saves, 'order-1.txt'), 'before')
 
     const { saveId } = await core.saveMessageCopy({ bytes: 'eA==', properties }, join(saves, 'order-1.txt'))
 
     expect(await outcome(saveId)).toMatchObject({ state: 'failed', code: 'SAVE_UNWRITABLE' })
-    expect(await readdir(saves)).toEqual(['order-1.txt.properties.json'])
+    expect(await readFile(join(saves, 'order-1.txt'), 'utf8')).toBe('before')
+    expect((await readdir(saves)).sort()).toEqual(['order-1.txt', 'order-1.txt.properties.json'])
   })
 
   it('keeps the properties saved before when the payload can’t be put in place', async () => {
@@ -194,7 +196,21 @@ describe('saving a copy of a Message', () => {
     expect((await readdir(saves)).sort()).toEqual(['order-1.txt', 'order-1.txt.properties.json'])
   })
 
+  it('leaves a file where its properties would go alone, unless it’s replacing the copy too', async () => {
+    await writeFile(join(saves, 'order-1.txt.properties.json'), 'before')
+    const message = { bytes: 'eA==', properties }
+    await expect(core.saveMessageCopy(message, join(saves, 'order-1.txt'))).rejects.toMatchObject({ code: 'SIDECAR_EXISTS', message: join(saves, 'order-1.txt.properties.json') })
+    expect(await readFile(join(saves, 'order-1.txt.properties.json'), 'utf8')).toBe('before')
+    expect(await readdir(saves)).toEqual(['order-1.txt.properties.json'])
+
+    // The payload alone is saved, as that writes nothing there.
+    const { saveId } = await core.saveMessageCopy({ bytes: 'eA==' }, join(saves, 'order-1.txt'))
+    expect(await outcome(saveId)).toMatchObject({ state: 'saved' })
+    expect(await readFile(join(saves, 'order-1.txt.properties.json'), 'utf8')).toBe('before')
+  })
+
   it('replaces the properties saved before along with the payload', async () => {
+    await writeFile(join(saves, 'order-1.txt'), 'before')
     await writeFile(join(saves, 'order-1.txt.properties.json'), 'before')
     const { saveId } = await core.saveMessageCopy({ bytes: 'eA==', properties }, join(saves, 'order-1.txt'))
     expect(await outcome(saveId)).toMatchObject({ state: 'saved' })

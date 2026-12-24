@@ -25,7 +25,7 @@
     "dist": "npm run build && electron-builder --publish never",
     "extension:build": "node scripts/build-extension.mts",
     "extension:vsix": "node scripts/build-extension.mts --package",
-    "test:extension": "node scripts/build-extension.mts --tests && node tests/extension/run.mts",
+    "test:extension": "node scripts/build-extension.mts --tests && node tests/extension/run.mts && playwright test --config tests/extension/playwright.config.ts",
     "release": "node scripts/release.mts"
   },
   "devDependencies": {

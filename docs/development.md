@@ -41,7 +41,7 @@ npm run extension:vsix    # also packages them as extension/polyscope-<version>.
 npm run test:extension    # the integration tests, in a VS Code downloaded into .vscode-test the first time
 ```
 
-`npm run test:extension` runs the suite twice against one VS Code profile, the second time as if the window had been reloaded. Its tests switch `polyscope.ownViewer` as they go, so both modes are covered. Like the core's integration tests, its S3, Azure Blob Storage and Kubernetes tests are skipped unless their backends are configured (see [Integration tests](#integration-tests)).
+`npm run test:extension` runs the suite twice against one VS Code profile, the second time as if the window had been reloaded. Its tests switch `polyscope.ownViewer` as they go, so both modes are covered. It then drives VS Code's window itself with Playwright (`webviews.spec.ts`), for what the sidebar and viewer tabs show, which VS Code's API doesn't tell. Like the core's integration tests, its S3, Azure Blob Storage and Kubernetes tests are skipped unless their backends are configured (see [Integration tests](#integration-tests)).
 
 To run the extension from source, build it, then start VS Code (or another editor built on it) with it loaded in place of any installed copy:
 

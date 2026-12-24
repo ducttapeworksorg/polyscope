@@ -92,9 +92,14 @@ export async function startTestSemp({ messageVpn = 'default', queues = [], basic
       return fail(response, { status: 401, error: { code: 72, status: 'UNAUTHORIZED', description: 'Authorization failed' } })
     }
     if (server.failing) return fail(response, server.failing)
-    const [, askedOf, under] = /^\/SEMP\/v2\/monitor\/msgVpns\/([^/]+)(\/queues)?$/.exec(pathname) ?? []
+    const [, askedOf, under, one] = /^\/SEMP\/v2\/monitor\/msgVpns\/([^/]+)(\/queues(?:\/([^/]+))?)?$/.exec(pathname) ?? []
     if (askedOf === undefined) return fail(response, { status: 400, error: { code: 535, status: 'INVALID_PATH', description: `No paths found for ${pathname}` } })
     const vpn = decodeURIComponent(askedOf)
+    if (one !== undefined) {
+      const queue = vpn === messageVpn ? server.queues.find(({ name }) => name === decodeURIComponent(one)) : undefined
+      if (!queue) return fail(response, { status: 400, error: { code: 6, status: 'NOT_FOUND', description: `Could not find match for queue ${one}` } })
+      return send(response, 200, { data: {}, collections: { msgs: { count: queue.depth ?? 0 } }, links: {} })
+    }
     // As the broker does: a Message VPN it doesn't have has no queues, and it's only an error to ask for the VPN itself.
     if (under) return vpn === messageVpn ? listQueues(response, pathname, searchParams) : send(response, 200, { data: [], collections: [], links: [] })
     if (vpn !== messageVpn) return fail(response, { status: 400, error: { code: 6, status: 'NOT_FOUND', description: `Could not find match for msgVpn ${vpn}` } })

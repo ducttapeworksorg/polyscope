@@ -269,6 +269,22 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = queue
     if (disabled) throw new CoreError('QUEUE_PEEKING_DISABLED', `${disabled.name} is GET(DISABLED)`)
   }
 
+  /** How many messages are waiting on a local queue, or on the one an alias stands for; undefined if mqweb doesn't tell. */
+  const depthOf = async (name: string): Promise<number | undefined> => {
+    const ofQueue = async (queue: string) => {
+      const { queue: found } = await ask(`${qmgr}/queue/${encodeURIComponent(queue)}?status=status.currentDepth&attributes=alias.targetName`)
+      return Array.isArray(found) ? (found as MqwebQueue[]).find(({ type }) => type === 'local' || type === 'alias') : undefined
+    }
+    try {
+      const queue = await ofQueue(name)
+      const holding = queue?.type === 'alias' && queue.alias?.targetName ? await ofQueue(queue.alias.targetName) : queue
+      return holding?.type === 'local' ? holding.status?.currentDepth : undefined
+    } catch {
+      // Its Messages are worth showing without it, and what's wrong is for Peeking them to say.
+      return undefined
+    }
+  }
+
   /**
    * mqweb lists a queue's first messages, however many it's asked for, but not those after one: so a later page is cut from
    * a longer list. `cursor` is the IDs of the Messages on the pages before it.
@@ -277,6 +293,8 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = queue
     const name = queueAt(path)
     const shown = cursor === undefined ? [] : (JSON.parse(cursor) as string[])
     const list = `${await messagingPath(name)}/messagelist`
+    // Told with the first page alone: the pages after it go on with the Queue as it stood then.
+    const asked = cursor === undefined ? depthOf(name) : undefined
     // One more than the page's, to tell whether there are more; and more again while it lists too few after those shown.
     for (let limit = Math.min(shown.length + count + 1, maxLimit); ; limit = Math.min(limit * 2, maxLimit)) {
       const { messages: listed } = objectIn(await request(`${list}?limit=${limit}`), peekError) as { messages?: MqwebMessage[] }
@@ -296,7 +314,8 @@ export function createIbmMqMessageSource(target: IbmMqTarget, { pageSize = queue
         // Read by its ID, it would show the payload of the first Message with it.
         ...(firstWith.get(messageId) !== passed + i && { details: { state: 'unreadable', message: 'An earlier Message has the same ID, and mqweb reads only the first' } })
       }))
-      return { messages, ...(rest.length > count && { cursor: JSON.stringify([...shown, ...messages.map(({ id }) => id)]) }) }
+      const depth = await asked
+      return { messages, ...(depth !== undefined && { depth }), ...(rest.length > count && { cursor: JSON.stringify([...shown, ...messages.map(({ id }) => id)]) }) }
     }
   }
 

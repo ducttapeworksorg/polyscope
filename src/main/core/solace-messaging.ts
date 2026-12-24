@@ -12,6 +12,7 @@ import type { MessageProperties, UserProperty } from '@shared/core-api'
 import { CoreError } from './core-error'
 import type { CaughtMessage, TopicFollow } from './message-source'
 import type { Solclient, SolaceBrowser, SolaceEvent, SolaceField, SolaceMessage, SolaceSession } from './solclient'
+import { checkTopicSubscription } from './topic-subscription'
 
 /** What signing in to a Message VPN to Peek or Follow takes: a Source's settings, with its secrets read in. */
 export interface SolaceMessagingTarget {
@@ -111,12 +112,6 @@ function subscribeError(client: Solclient, event: SolaceEvent, topic: string): C
       return new CoreError('UNKNOWN', `${topic}: ${message}`)
   }
 }
-
-/**
- * A subscription shared among those that make it, each Message going to just one of them: Following it would take Messages
- * from the applications sharing it (ADR 0011).
- */
-const sharedSubscription = /^(#noexport\/)*#share(\/|$)/
 
 /**
  * What a Follow's session signs in with besides: the lowest priority, so that a Message its publisher marked to be
@@ -355,9 +350,10 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
 
     /**
      * Shows `visit` the Messages on `queue` from the first on, in delivery order, until it returns true or there are no more.
-     * At most `ahead` are sent before they're asked for. Fails with NOT_FOUND for a queue that isn't there.
+     * At most `ahead` are sent before they're asked for. Told the queue's `depth`, it takes there to be no more after that
+     * many, rather than wait to find out. Fails with NOT_FOUND for a queue that isn't there.
      */
-    async browse(queue: string, ahead: number, visit: (message: SolaceRead) => boolean): Promise<void> {
+    async browse(queue: string, { ahead, depth = Infinity }: { ahead: number; depth?: number | undefined }, visit: (message: SolaceRead) => boolean): Promise<void> {
       const { host, client, session, ended, answers } = await signedIn()
       const events = client.QueueBrowserEventName
       let browser: SolaceBrowser | undefined
@@ -379,6 +375,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
            * quiet again after that, it has no more. What's asked sets the session's own description, and nothing else.
            */
           let sinceAnswer = false
+          let visited = 0
           const wait = () => {
             clearTimeout(timer)
             timer = setTimeout(() => {
@@ -406,7 +403,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
               connectAttempts: 1,
               windowSize: Math.min(Math.max(ahead, 1), maxWindow)
             })
-            browser.on(events.UP, wait)
+            browser.on(events.UP, () => (depth > 0 ? wait() : finish()))
             browser.on(events.CONNECT_FAILED_ERROR, fail)
             browser.on(events.DOWN_ERROR, fail)
             browser.on(events.MESSAGE, (message: SolaceMessage) => {
@@ -414,7 +411,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
               answers.delete(key)
               sinceAnswer = false
               try {
-                if (visit(readOf(client, message))) return finish()
+                if (visit(readOf(client, message)) || ++visited >= depth) return finish()
               } catch (error) {
                 return fail(error as SolaceEvent)
               }
@@ -442,7 +439,7 @@ export function createSolaceMessaging(read: () => Promise<SolaceMessagingTarget>
      * `receive` each Message published to it once the broker has taken the subscription.
      */
     async follow(topic: string, receive: (message: CaughtMessage) => void): Promise<TopicFollow> {
-      if (sharedSubscription.test(topic)) throw new CoreError('TOPIC_SUBSCRIPTION_SHARED', topic)
+      checkTopicSubscription(topic)
       if (closed) throw closedError()
       const { client, session, ended } = await open({ extra: givingWay })
       if (closed) {
