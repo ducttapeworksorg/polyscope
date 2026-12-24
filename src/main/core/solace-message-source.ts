@@ -34,6 +34,9 @@ export interface SolaceTarget {
  */
 const lookAhead = 1_000
 
+/** How long SEMP may take to tell a Queue's depth before it's Peeked without it, in milliseconds. */
+const depthTimeout = 1_000
+
 /** The Dead-letter Queue of every queue that names no other, the one of the broker's own `#…` queues that's shown. */
 const defaultDeadLetterQueue = '#DEAD_MSG_QUEUE'
 
@@ -126,6 +129,17 @@ function createSempQueues(target: SempTarget, pageSize: number) {
 
   return {
     readQueues,
+    /** How many Messages are waiting on one queue now; undefined if SEMP doesn't say in time to be of use. */
+    async depthOf(name: string): Promise<number | undefined> {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<undefined>((resolve) => (timer = setTimeout(resolve, depthTimeout, undefined)))
+      const asked = ask(`/queues/${encodeURIComponent(name)}?select=msgs`).then(
+        ({ collections }) => (collections as SempQueueCollections | undefined)?.msgs?.count,
+        // What's wrong is for browsing the queue to say, which needs nothing of SEMP.
+        () => undefined
+      )
+      return Promise.race([asked, late]).finally(() => clearTimeout(timer))
+    },
     /** Fails unless the Message VPN is there and its queues can be listed, without reading them all. */
     async check() {
       await checkVpn()
@@ -139,6 +153,7 @@ function createSempQueues(target: SempTarget, pageSize: number) {
 const namedQueues = (names: string[]) => ({
   readQueues: async (): Promise<QueueNode[]> =>
     names.map((name) => ({ kind: 'queue', name, path: queuePathOf(name), ...(name === defaultDeadLetterQueue && { deadLetter: true }) })),
+  depthOf: async () => undefined,
   check: async () => undefined,
   close: () => undefined
 })
@@ -159,9 +174,11 @@ function summaryOf({ properties, bytes, contentType }: SolaceRead): MessageSumma
  * A Message Source over a Message VPN: its Queues listed through SEMP, or as the user named them, and Peeked with the copy
  * of Solace's client the user supplied (ADR 0013), which Follows its Topic Subscriptions too.
  */
-export function createSolaceMessageSource({ queues, messaging: signIn, topics = [], client }: SolaceTarget, { pageSize = queuePageSize } = {}) {
+export function createSolaceMessageSource({ queues, messaging: signIn, topics: savedTopics = [], client }: SolaceTarget, { pageSize = queuePageSize } = {}) {
   const listed = 'semp' in queues ? createSempQueues(queues.semp, pageSize) : namedQueues(queues.named)
   const messaging = signIn && createSolaceMessaging(signIn, client.load)
+
+  let topics = savedTopics
 
   const canSignIn = () => client.isSet() && messaging !== undefined
 
@@ -194,6 +211,10 @@ export function createSolaceMessageSource({ queues, messaging: signIn, topics = 
       await needMessaging().signIn()
     },
 
+    saveTopics(saved) {
+      topics = saved
+    },
+
     listPage: createQueueTree(listed.readQueues, pageSize, () => (canSignIn() || topics.length ? topics : undefined)),
 
     /**
@@ -209,7 +230,9 @@ export function createSolaceMessageSource({ queues, messaging: signIn, topics = 
       let passed = 0
       // Those after the last one shown that's been met so far, and one more than the page's, to tell whether there are more.
       let page: MessageSummary[] = []
-      await messaging.browse(name, before.length + count + 1, (message) => {
+      // Read first: a Message taken since only makes it too many, which costs a wait, where too few would hide the last ones.
+      const depth = await listed.depthOf(name)
+      await messaging.browse(name, { ahead: before.length + count + 1, depth }, (message) => {
         passed++
         const { id } = message.properties
         if (shown.has(id)) {
@@ -221,13 +244,14 @@ export function createSolaceMessageSource({ queues, messaging: signIn, topics = 
         return page.length > count && (found || passed > before.length + count + lookAhead)
       })
       const messages = page.slice(0, count)
-      return { messages, ...(page.length > count && { cursor: JSON.stringify([...before, ...messages.map(({ id }) => id)]) }) }
+      return { messages, ...(depth !== undefined && { depth }), ...(page.length > count && { cursor: JSON.stringify([...before, ...messages.map(({ id }) => id)]) }) }
     },
 
     async readMessage(path, messageId): Promise<ReadMessage> {
       const { name, messaging } = peekable(path)
       let read: SolaceRead | undefined
-      await messaging.browse(name, Infinity, (message) => {
+      // Not told its depth: a Message put ahead since that was read would have the last one taken to be gone.
+      await messaging.browse(name, { ahead: Infinity }, (message) => {
         if (message.properties.id !== messageId) return false
         read = message
         return true

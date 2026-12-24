@@ -89,6 +89,7 @@ describe('adding an IBM MQ Source', () => {
 
     await expect(core.addSource(settings({ host: ' ' }))).rejects.toMatchObject({ code: 'HOST_REQUIRED' })
     await expect(core.addSource(settings({ host: 'ftp://mq' }))).rejects.toMatchObject({ code: 'INVALID_HOST' })
+    await expect(core.addSource(settings({ host: 'mquser:hunter2@mq' }))).rejects.toMatchObject({ code: 'ADDRESS_HOLDS_LOGIN', message: expect.not.stringContaining('hunter2') })
     await expect(core.addSource(settings({ queueManager: ' ' }))).rejects.toMatchObject({ code: 'QUEUE_MANAGER_REQUIRED' })
     await expect(core.addSource(settings({ user: '' }))).rejects.toMatchObject({ code: 'USERNAME_REQUIRED' })
     await expect(core.addSource(settings({ password: '' }))).rejects.toMatchObject({ code: 'PASSWORD_REQUIRED' })

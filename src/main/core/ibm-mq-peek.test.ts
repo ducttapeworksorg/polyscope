@@ -67,9 +67,25 @@ describe('Peeking an IBM MQ Queue', () => {
       firstNMessages: 100,
       offersTime: false,
       peekedAt: expect.any(Number),
-      messages: [{ id: 'a1', format: 'MQSTR', correlationId: 'c1' }, { id: 'a2', format: 'MQHRF2' }, { id: 'a3' }]
+      messages: [{ id: 'a1', format: 'MQSTR', correlationId: 'c1' }, { id: 'a2', format: 'MQHRF2' }, { id: 'a3' }],
+      depth: 3
     })
     expect(peeked.peekedAt).toBeGreaterThanOrEqual(before)
+  })
+
+  it('tells how many Messages are waiting, an alias’s being its target’s, though not all can be Peeked, and without it if mqweb won’t say', async () => {
+    const { core, id, server } = await connected([], {
+      queues: [
+        { name: 'ORDERS.IN', messages: numbered(1), depth: 4 },
+        { name: 'ALIAS', type: 'alias', target: 'ORDERS.IN' }
+      ]
+    })
+    for (const name of ['ORDERS.IN', 'ALIAS']) expect(await core.peekQueue(id, queuePathOf(name))).toMatchObject({ messages: [{ id: 'id-1' }], depth: 4 })
+
+    server.failing = { status: 500 }
+    const peeked = await core.peekQueue(id, orders)
+    expect(idsOf(peeked)).toEqual(['id-1'])
+    expect(peeked).not.toHaveProperty('depth')
   })
 
   it('shows 100 at first, and goes on a page at a time to the last', async () => {

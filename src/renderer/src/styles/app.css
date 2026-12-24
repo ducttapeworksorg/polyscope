@@ -1510,7 +1510,10 @@ body.is-resizing-rows {
   text-overflow: ellipsis;
 }
 
+/* As tall as its text, which wraps in a narrow sidebar, so that it doesn't cover the rows around it. */
 .tree-note {
+  height: auto;
+  min-height: var(--row);
   padding-left: calc(6px + var(--depth) * var(--indent) + var(--indent) + 4px);
   color: var(--text-faint);
   font-size: var(--text-sm);

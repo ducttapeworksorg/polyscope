@@ -1123,6 +1123,8 @@ export interface PeekedQueue {
   /** How many Messages were asked for; there may be fewer. */
   firstNMessages: number
   messages: MessageSummary[]
+  /** How many Messages were waiting on it in all, if its broker told; it may count some that can't be Peeked. */
+  depth?: number
   /** Peeks the Messages after these; left out when there were none. */
   cursor?: string
   /** Milliseconds since the epoch at which it was Peeked. */
@@ -1586,6 +1588,7 @@ export type CoreErrorCode =
   | 'INVALID_ENCODING'
   | 'DECOMPRESSION_FAILED'
   | 'INVALID_HOST'
+  | 'ADDRESS_HOLDS_LOGIN'
   | 'BUCKET_REQUIRED'
   | 'ACCESS_KEY_REQUIRED'
   | 'SECRET_KEY_REQUIRED'
@@ -1647,6 +1650,7 @@ export type CoreErrorCode =
   | 'CACHE_UNWRITABLE'
   /** A copy of a file couldn't be written where it was to be saved, say for a full disk or no permission there. */
   | 'SAVE_UNWRITABLE'
+  | 'SIDECAR_EXISTS'
   /** A copy of a Local Filesystem file to be saved over the file itself. */
   | 'SAVE_OVER_SOURCE'
   /** A file to be opened in the editor anyway whose content is over the "open anyway" limit. */

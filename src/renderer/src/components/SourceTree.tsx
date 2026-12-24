@@ -310,6 +310,16 @@ export function SourceTree(props: Props) {
     for (const { path } of groups) if (listings.has(path)) load(path)
   }
 
+  // Editing the saved Topic Subscriptions keeps the connection, so they're listed again, and their group may come or go.
+  const savedTopics = source.type === 'solace' ? source.topics.join('\n') : ''
+  const listedTopics = useRef(savedTopics)
+  useEffect(() => {
+    if (listedTopics.current === savedTopics) return
+    listedTopics.current = savedTopics
+    if (!connected) return
+    for (const path of ['', topicsPath]) if (listings.has(path)) load(path)
+  }, [savedTopics])
+
   /** Opens or closes a row; what it shows when open is `listed`'s children, its own unless it stands in for a level folded into it. */
   const toggle = (path: SourcePath, listed = path) => {
     const next = new Set(expanded)

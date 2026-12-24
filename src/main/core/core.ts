@@ -125,6 +125,7 @@ import { readSshConfig, routeTo } from './ssh-config'
 import { connectSsh, type PresentedHostKey, type SshSignIn } from './ssh-connection'
 import { createSshFileSource } from './ssh-file-source'
 import { createTopicList, type TopicList } from './topic-list'
+import { checkTopicSubscription } from './topic-subscription'
 
 const asCoreError = (error: unknown) =>
   error instanceof CoreError ? error : new CoreError('UNKNOWN', error instanceof Error ? error.message : String(error))
@@ -492,11 +493,20 @@ function cloudWatchTargetOf(input: NewCloudWatchLogsSource): CloudWatchSettings 
 }
 
 /**
+ * Refuses a broker's address with a user or password in it, which would be saved as they are: they have fields of their
+ * own. The address isn't quoted, as that would show the password.
+ */
+function refuseLogin(address: string, server: string) {
+  const [authority = ''] = address.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)
+  if (authority.includes('@')) throw new CoreError('ADDRESS_HOLDS_LOGIN', `The address of the ${server} holds a user or password`)
+}
+
+/**
  * Where a Message Source's broker serves its management API, checked: the address with everything from `apiPath` on
- * dropped, whatever page of the broker's it was copied from, and without a user and password in it, which would be saved
- * as they are. `server` is what the address is of.
+ * dropped, whatever page of the broker's it was copied from. `server` is what the address is of.
  */
 function brokerHostOf(input: NewIbmMqSource | NewSolaceSource, server: string, apiPath: RegExp) {
+  refuseLogin(input.host ?? '', server)
   const address = normaliseUrl(input.host ?? '', 'https', 'INVALID_HOST')
   if (!address) throw new CoreError('HOST_REQUIRED', `${brokerWho[input.type]} needs the address of its ${server}`)
   const { origin, pathname } = new URL(address)
@@ -538,6 +548,7 @@ const messagingPorts: Record<string, string> = { 'tcp:': '55555', 'tcps:': '5544
 function messagingHostOf(input: string) {
   const address = input.trim()
   if (!address) throw new CoreError('HOST_REQUIRED', 'Peeking takes the broker’s messaging address')
+  refuseLogin(address, 'broker’s messaging')
   const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `tcps://${address}`
   const parsed = URL.canParse(url) ? new URL(url) : null
   const port = parsed && messagingPorts[parsed.protocol]
@@ -563,7 +574,9 @@ function solaceTargetOf(input: NewSolaceSource): SolaceSettings {
   const peeks = named || !isBlank(input.messaging?.host)
   if (named && !input.messaging) throw new CoreError('SOLACE_MESSAGING_REQUIRED', 'A Solace Source with no SEMP login needs a client username')
   const messaging = input.messaging && peeks && { host: messagingHostOf(input.messaging.host ?? ''), ...brokerUserOf(input.messaging, 'A Solace Source Peeking') }
-  return { type: 'solace', host, messageVpn, queueList, queueNames, topics: eachOnce(input.topics), ...signIn, ...(messaging && { messaging }) }
+  const topics = eachOnce(input.topics)
+  topics.forEach(checkTopicSubscription)
+  return { type: 'solace', host, messageVpn, queueList, queueNames, topics, ...signIn, ...(messaging && { messaging }) }
 }
 
 /** A key prefix as a Source is rooted at it: no leading or trailing '/', blank for everything. */
@@ -690,7 +703,8 @@ export interface CoreSaves {
   /**
    * Starts saving a copy of a Message's payload, its bytes as its broker had them, to `target`, an absolute path on this
    * computer, as saveCopy saves a file's; and given its properties, those as JSON beside it, at `target` with
-   * `.properties.json` after it.
+   * `.properties.json` after it. A file there already is replaced only if one at `target` is too, as only that was agreed
+   * to: SIDECAR_EXISTS otherwise.
    */
   saveMessageCopy(copy: MessageCopy, target: string): Promise<SaveCopyStarted>
 }
@@ -1221,9 +1235,16 @@ export function createCore(options: CoreOptions = {}): Core {
     connections.delete(sourceId)
   }
 
+  /** Has a Message Source list the Topic Subscriptions its Source has saved now, which may have been edited since it was opened. */
+  const listSavedTopics = (sourceId: string, backend: Backend) => {
+    const source = sources.find(({ id }) => id === sourceId)
+    if (backend.kind === 'messages' && source?.type === 'solace') backend.messageSource.saveTopics?.(source.topics)
+  }
+
   /** A Source's connection to `backend`, marked dropped, its Follows and caching stopped, if what it holds open drops. */
   const connectedTo = (sourceId: string, backend: Backend): Connected => {
     const connection: Connected = { state: 'connected', backend }
+    listSavedTopics(sourceId, backend)
     heldOpen(backend).onDropped?.(() => {
       if (connections.get(sourceId) !== connection) return
       connection.dropped = true
@@ -1702,9 +1723,16 @@ export function createCore(options: CoreOptions = {}): Core {
     return { host: resolved.hostName, port: named.port ?? resolved.port ?? 22 }
   }
 
-  /** Every setting but the name, label and remembered view choices, in a form that compares equal whatever order the keys were saved in. */
+  /**
+   * Every setting but the name, label, saved Topic Subscriptions and remembered view choices, in a form that compares equal
+   * whatever order the keys were saved in.
+   */
   const target = ({ name: _, environmentId: __, lastNLines: ___, firstNMessages: ____, ...settings }: SavedSource) =>
-    JSON.stringify(Object.entries(settings).sort())
+    JSON.stringify(
+      Object.entries(settings)
+        .filter(([key]) => key !== 'topics')
+        .sort()
+    )
   const sameTarget = (a: SavedSource, b: SavedSource) => target(a) === target(b)
 
   const copyName = (name: string) => {
@@ -1778,8 +1806,11 @@ export function createCore(options: CoreOptions = {}): Core {
         const had = namesBefore[kind]
         if (had !== undefined && had !== names[kind]) await secrets.remove(sourceId, had)
       }
-      // A new name keeps the connection; anything else, a new secret included, needs connecting afresh.
+      // A new name keeps the connection, as do other Topic Subscriptions, so that Follows go on; anything else, a new
+      // secret included, needs connecting afresh.
       if (!sameTarget(before, source) || replaced.length) dropConnection(sourceId)
+      const live = liveBackendOf(sourceId)
+      if (live) listSavedTopics(sourceId, live)
       return handOut(source)
     },
 
@@ -2035,6 +2066,8 @@ export function createCore(options: CoreOptions = {}): Core {
       if (!isMessageCopy(copy)) throw new CoreError('UNKNOWN', 'Not a Message to save')
       const { bytes, properties } = copy
       const sidecar = properties && { target: `${target}.properties.json`, bytes: new TextEncoder().encode(propertiesJson(properties)) }
+      // Only `target` was agreed to be replaced: what's beside it is, if at all, just as part of the copy it was saved with.
+      if (sidecar && existsSync(sidecar.target) && !existsSync(target)) throw new CoreError('SIDECAR_EXISTS', sidecar.target)
       return startSave(null, target, (onStatus) => saveHeldCopy({ bytes: Buffer.from(bytes, 'base64'), target, onStatus, ...(sidecar && { sidecar }) }))
     },
 
@@ -2219,13 +2252,14 @@ export function createCore(options: CoreOptions = {}): Core {
         await settingsLoaded
         const firstNMessages = asked ?? sourceFor(sourceId).firstNMessages ?? settings.defaultFirstNMessages
         const peekedAt = Date.now()
-        const { messages, cursor } = await messageSource.peek(path, { count: firstNMessages, ...(options.cursor !== undefined && { cursor: options.cursor }) })
+        const { messages, depth, cursor } = await messageSource.peek(path, { count: firstNMessages, ...(options.cursor !== undefined && { cursor: options.cursor }) })
         return {
           view: 'messages',
           path,
           name: queueNameOf(path) ?? path,
           firstNMessages,
           messages,
+          ...(depth !== undefined && { depth }),
           ...(cursor !== undefined && { cursor }),
           peekedAt,
           offersTime: messageSource.capabilities.messageTime

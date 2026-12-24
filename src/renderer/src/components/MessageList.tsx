@@ -51,7 +51,7 @@ export function MessageList({ queue, connected, onDetailsNeeded, onOpen, place, 
   if (!messages.length) {
     return (
       <div className="viewer__empty viewer__binary" role="status">
-        <p>{t('messageList.empty')}</p>
+        <p>{t(queue.depth ? 'messageList.nonePeekable' : 'messageList.empty')}</p>
       </div>
     )
   }

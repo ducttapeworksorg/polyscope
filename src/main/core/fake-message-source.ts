@@ -16,9 +16,6 @@ const messagesOf = (...payloads: string[]): FakeMessage[] =>
 
 const pageSize = 2
 
-/** The fake's saved Topic Subscriptions. */
-const savedTopics = ['payments/eu', 'orders/>']
-
 /** Whether a topic is one `pattern` covers: `>`, at its end, standing for one or more levels, and `*` for one. */
 const covers = (pattern: string, topic: string) => {
   const [levels, published] = [pattern.split('/'), topic.split('/')]
@@ -42,6 +39,7 @@ export interface FakeMessageSourceOptions {
  * and `drop` drops its connection. `stateOf` tells what its broker says of a Queue's Messages.
  */
 export function createFakeMessageSource({ capabilities, detailsWithPeek, given }: FakeMessageSourceOptions) {
+  let savedTopics = ['payments/eu', 'orders/>']
   /** What the fake's broker holds: its Queues, by name, with the Messages waiting on each. */
   const queues: { name: string; messages: FakeMessage[]; deadLetter?: true }[] = [
     { name: '#SYS/admin', messages: [] },
@@ -102,7 +100,7 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek, given }
       const messages = waiting
         .slice(from, next)
         .map((message) => ({ id: message.id, ...(capabilities.messageTime && { time: message.time }), ...(detailsWithPeek && { details: detailsOf(message) }) }))
-      return { messages, ...(next < waiting.length && { cursor: String(next) }) }
+      return { messages, ...(capabilities.queueDepth && { depth: waiting.length }), ...(next < waiting.length && { cursor: String(next) }) }
     },
     async readMessage(path, messageId) {
       if (!capabilities.peek) throw new CoreError('SOLACE_CLIENT_REQUIRED', 'The fake was told not to Peek')
@@ -130,6 +128,9 @@ export function createFakeMessageSource({ capabilities, detailsWithPeek, given }
       const follow = { pattern, receive, end: () => (follows.delete(follow), end()) }
       follows.add(follow)
       return { stop: () => void follows.delete(follow), ended }
+    },
+    saveTopics(topics) {
+      savedTopics = topics
     },
     close: endFollows,
     ...(!detailsWithPeek && {

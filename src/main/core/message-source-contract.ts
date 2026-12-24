@@ -206,6 +206,16 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
         await expect.poll(added, { timeout: 10_000 }).toEqual([])
       })
 
+      it('lists other Topic Subscriptions once they’re saved, those being Followed going on', async () => {
+        const { messageSource, topics, caught, follow } = await following()
+        const { stop } = await follow(topics.pattern)
+        messageSource.saveTopics!(['saved/since'])
+        expect((await messageSource.listPage(topicsPath)).nodes).toEqual([{ kind: 'topic', name: 'saved/since', path: topicPathOf('saved/since') }])
+        await topics.publish(topics.covered[0], 'still')
+        await expect.poll(() => caught.length, { timeout: 5_000 }).toBe(1)
+        stop()
+      })
+
       it('refuses a Topic Subscription shared among applications, and what isn’t one', async () => {
         const { messageSource, topics, follow } = await following()
         for (const shared of topics.shared) await expect(follow(shared), shared).rejects.toMatchObject({ code: 'TOPIC_SUBSCRIPTION_SHARED' })
@@ -241,6 +251,11 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
       expect(whole.cursor).toBeUndefined()
     })
 
+    it('tells how many Messages are waiting in all, however few are asked for, if it tells depths', async () => {
+      const { messageSource, queue } = await subject()
+      expect((await messageSource.peek(queuePathOf(queue), { count: 1 })).depth).toBe(capabilities.queueDepth ? 3 : undefined)
+    })
+
     it('tells when its Messages were put, if its Source Type does', async () => {
       const { messageSource, queue } = await subject()
       const { messages } = await messageSource.peek(queuePathOf(queue), { count: 3 })
@@ -249,7 +264,7 @@ export function describeMessageSourceContract(name: string, capabilities: Messag
 
     it('Peeks an empty Queue as empty', async () => {
       const { messageSource, emptyQueue } = await subject()
-      expect(await messageSource.peek(queuePathOf(emptyQueue), { count: 2 })).toEqual({ messages: [] })
+      expect(await messageSource.peek(queuePathOf(emptyQueue), { count: 2 })).toEqual({ messages: [], ...(capabilities.queueDepth && { depth: 0 }) })
     })
 
     it('Peeks only Queues that are there', async () => {

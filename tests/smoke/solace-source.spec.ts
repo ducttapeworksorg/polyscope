@@ -43,7 +43,8 @@ async function fillInSolaceSource(window: Page) {
   await dialog.getByLabel('SEMP URL').fill(semp.url)
   await dialog.getByLabel('Message VPN', { exact: true }).fill('orders-vpn')
   await dialog.getByLabel('User', { exact: true }).fill(semp.user)
-  await dialog.getByRole('textbox', { name: 'Password', exact: true }).fill(semp.password)
+  // Its hint is part of its name.
+  await dialog.getByRole('textbox', { name: /^Password/ }).fill(semp.password)
   return dialog
 }
 

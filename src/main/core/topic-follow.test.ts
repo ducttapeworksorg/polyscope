@@ -4,7 +4,7 @@ import { createCore } from './core'
 import { createFakeMessageSource } from './fake-message-source'
 import { createIbmMqMessageSource } from './ibm-mq-message-source'
 
-const newSource: NewSource = { type: 'solace', name: 'Orders', host: 'http://solace.test', messageVpn: 'default', user: 'viewer', password: 'passw0rd' }
+const newSource: NewSource = { type: 'solace', name: 'Orders', host: 'http://solace.test', messageVpn: 'default', user: 'viewer', password: 'passw0rd', topics: ['payments/eu', 'orders/>'] }
 const orders = topicPathOf('orders/>')
 const everything = { peek: true, follow: true, queueDepth: true, messageTime: true }
 

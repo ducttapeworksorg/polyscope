@@ -386,6 +386,7 @@ Peeking needs more than listing Queues does:
 Messages are listed in delivery order, the order MQ would hand them out: on a Queue that delivers by priority, an urgent Message comes before older ones. Each row shows the Message's ID, format and correlation ID (the ends of long IDs; point at one to see it whole), and then its size and the start of its payload, which are read for the rows in view as you scroll. mqweb doesn't tell when a Message was put, so there's no time.
 
 - **First N Messages**: how many to show: 100 (the default, set in **Settings**), 500, 1K, or a number you type. It's remembered for the Source.
+- **How many are shown**, of those waiting when the Queue was Peeked. Some of the rest may not be ones that can be Peeked, like those not committed yet.
 - **Load more**: add the Messages after those shown, as many again.
 - **Refresh**: Peek the Queue again. The list is a snapshot, taken at the time in the toolbar; it never changes by itself, so a Message something has since taken stays listed, and says it's no longer on the Queue if its payload hadn't been read.
 
@@ -398,7 +399,7 @@ Click a Message in the list to preview it, or double-click it to keep it open in
 - Its properties are those mqweb tells: its ID, correlation ID, reply-to, expiry, format and whether it's persistent, and from IBM MQ 9.3 its priority and user properties too. mqweb never tells when a Message was put, by whom, or its backout count, so they aren't shown.
 
 - **Pretty-print** lays out a JSON or XML payload with a line for each part. It's off to begin with, so you first see the payload exactly as it came. Only the whitespace between its parts changes: numbers keep every digit, and XML elements that hold text are left alone. A payload that isn't well-formed stays as it is, and the tab says so.
-- **Save a copy…** saves the payload to a place on your computer, exactly as its bytes are, pretty-printed or not. **Save with properties…** also saves the Message's properties beside it, as JSON, in a file named after the copy with `.properties.json` added, replacing one already there.
+- **Save a copy…** saves the payload to a place on your computer, exactly as its bytes are, pretty-printed or not. **Save with properties…** also saves the Message's properties beside it, as JSON, in a file named after the copy with `.properties.json` added. One already there is replaced only when the copy it was saved with is; otherwise Polyscope asks for another name.
 - A binary payload shows as hex, its first 1 MB if it's larger. Choose an encoding in the status bar to see it as text. mqweb gives only text, so this doesn't come up with IBM MQ.
 
 Some things can't be shown:
@@ -454,7 +455,7 @@ Under Remote-SSH, WSL and Dev Containers, the VS Code extension runs on the remo
 - **Messaging**, how it opens Queues and Follows topics. With a SEMP login, leave its address blank to only list them.
   - **Messaging address**: like `tcps://solace.internal:55443`; `tcps`, and the usual port, are assumed. `wss` and `ws` addresses work too.
   - **Sign in with**: a **Client username** and **Client password**, or a client certificate, as for SEMP.
-  - **Topic Subscriptions**: the topics to show in the sidebar, one to a line, or none. See [Topics](#topics).
+  - **Topic Subscriptions**: the topics to show in the sidebar, one to a line, or none. Changing them keeps the Source connected and its Follows going. See [Topics](#topics).
 - **CA bundle**: a PEM file of CA certificates to trust as well as the OS's own, for both addresses.
 - **Verify TLS certificates**: turn it off only when you must. The Source shows a **TLS** warning while it's off.
 - **Proxy**, for SEMP alone: like `http://proxy.corp:3128`. Otherwise the [proxy environment variables](#proxy-environment-variables) apply. `solclientjs` can't use a proxy, so the messaging address is always reached directly.
@@ -500,6 +501,7 @@ What Solace makes different:
 - **The time** is when its publisher says it was sent. Solace's client isn't told when the broker got it, so Messages from publishers that don't say show none.
 - **Redelivered** is a number only on a queue set to count deliveries. On others, a Message that has come back shows none.
 - **A Queue is always read from its start**, as Solace has no way to Peek from a place in it. Loading more, or opening a Message, far down a long Queue takes as long as reading it to there.
+- **How many Messages are waiting** is told only when Queues are listed through SEMP, so a Queue you named says just how many are shown. It also takes a moment longer to open: Solace's client doesn't say when it has sent the last Message.
 - **User properties holding very large integers**, over 2^53, are shown rounded, marked **≈**, as Solace's client doesn't give them whole.
 - **Partitioned queues** can't be Peeked.
 - **Map and stream Messages** show the bytes they're sent as, in hex.

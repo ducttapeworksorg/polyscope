@@ -10,6 +10,8 @@ export interface MessagePage {
 /** A page of the Messages waiting on a Queue, with where the next page starts if there are more. */
 export interface PeekedPage {
   messages: MessageSummary[]
+  /** How many Messages were waiting on the Queue in all, if the broker told; it may count some that can't be Peeked. */
+  depth?: number
   /** Peeks the next page; left out on the last. */
   cursor?: string
 }
@@ -84,6 +86,8 @@ export interface MessageSource {
    * Type with Topic Subscriptions; one whose `capabilities` say it can't Follow always fails, saying what it would take.
    */
   followTopic?(path: SourcePath, receive: (message: CaughtMessage) => void): Promise<TopicFollow>
+  /** Lists `topics` as the saved Topic Subscriptions from now on. Those being Followed go on. Only from a Source Type with them. */
+  saveTopics?(topics: string[]): void
   /** Lets go of what the Message Source holds open, its Follows included, once it's no longer used. */
   close?(): void
 }
